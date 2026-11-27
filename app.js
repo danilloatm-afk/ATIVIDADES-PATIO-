@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v51";
+const VERSAO_APP = "v52";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -252,31 +252,34 @@ async function loadSetores() {
     ? ativos.map((s) => `<option value="${s.id}">${escapeHtml(s.nome)}</option>`).join("")
     : '<option value="">Nenhum setor cadastrado</option>';
   sel.value = setorSelecionadoId;
-  atualizarAbaMaquinas();
+  atualizarAbasDoSetor();
 }
 
-// A aba Máquinas só existe para o setor de Terraplanagem.
-function setorEhTerraplanagem() {
+// Abas que só existem em alguns setores: Máquinas na Terraplanagem; Lavagens
+// e Fotos no setor do lavador.
+const ABAS_POR_SETOR = { maquinas: /terrapl/i, lavagens: /lavador/i, fotos: /lavador/i };
+
+function atualizarAbasDoSetor() {
   const setor = setoresCache.find((s) => String(s.id) === String(setorSelecionadoId));
-  return !!setor && /terrapl/i.test(setor.nome);
-}
-
-function atualizarAbaMaquinas() {
-  const botao = document.querySelector('.tab-btn[data-tab="maquinas"]');
-  const mostrar = setorEhTerraplanagem();
-  botao.classList.toggle("hidden", !mostrar);
-  // Se a aba estava aberta e o setor mudou, volta pro Painel.
-  if (!mostrar && botao.classList.contains("active")) document.querySelector('.tab-btn[data-tab="painel"]').click();
+  for (const [aba, padrao] of Object.entries(ABAS_POR_SETOR)) {
+    const botao = document.querySelector(`.tab-btn[data-tab="${aba}"]`);
+    const mostrar = !!setor && padrao.test(setor.nome);
+    botao.classList.toggle("hidden", !mostrar);
+    // Se a aba estava aberta e o setor mudou, volta pro Painel.
+    if (!mostrar && botao.classList.contains("active")) document.querySelector('.tab-btn[data-tab="painel"]').click();
+  }
 }
 
 document.getElementById("setor-select").addEventListener("change", async (e) => {
   setorSelecionadoId = e.target.value;
   localStorage.setItem(LS_SETOR_SELECIONADO, setorSelecionadoId);
-  atualizarAbaMaquinas();
+  atualizarAbasDoSetor();
   await refreshCadastros();
   loadPainel();
   if (document.getElementById("tab-atividades").classList.contains("active")) loadAtividades();
   if (document.getElementById("tab-maquinas").classList.contains("active")) loadMaquinas();
+  if (document.getElementById("tab-lavagens").classList.contains("active")) loadLavagens();
+  if (document.getElementById("tab-fotos").classList.contains("active")) loadFotos();
 });
 
 function renderListaSetores() {
@@ -345,6 +348,8 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     if (btn.dataset.tab === "atividades") loadAtividades();
     if (btn.dataset.tab === "alinhamentos") loadAlinhamentos();
     if (btn.dataset.tab === "maquinas") loadMaquinas();
+    if (btn.dataset.tab === "lavagens") loadLavagens();
+    if (btn.dataset.tab === "fotos") loadFotos();
   });
 });
 
@@ -1780,6 +1785,256 @@ document.getElementById("form-maquina").addEventListener("submit", async (e) => 
   }
   e.target.reset();
   loadMaquinas();
+});
+
+// ---------- lavagens (só setor do lavador) ----------
+let lavagensCache = [];
+let linksLavagem = null;
+
+const SITUACAO_LAVAGEM = {
+  fila: ["Na fila", "status-aberto"],
+  lavando: ["Lavando", "status-andamento"],
+  concluida: ["Concluída", "status-concluido"],
+  cancelada: ["Removida", "status-aberto"],
+};
+
+function dataHora(iso) {
+  return iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
+}
+
+function textoMinutos(min) {
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}`;
+}
+
+function minutosEntre(de, ate) {
+  return de && ate ? Math.max(0, Math.round((new Date(ate) - new Date(de)) / 60000)) : null;
+}
+
+function erroLavagem(e) {
+  return /op_lavage|op_fotos/.test(e.message) ? "Falta rodar o SQL supabase-migration-lavagens.sql no Supabase." : "Erro: " + e.message;
+}
+
+function placaBuscada(id) {
+  return document.getElementById(id).value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
+}
+
+async function carregarLinksLavagem() {
+  const { data, error } = await comTimeout(db.from("op_lavagem_links").select("*").eq("setor_id", setorSelecionadoId).maybeSingle());
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("Este setor ainda não tem link de lavagem. Rode o SQL supabase-migration-lavagens.sql no Supabase.");
+  linksLavagem = {
+    lavador: new URL(`lavagem.html?l=${data.token_lavador}`, location.href).href,
+    fila: new URL(`fila.html?f=${data.token_fila}`, location.href).href,
+  };
+  document.getElementById("btn-lav-abrir").href = linksLavagem.lavador;
+  document.getElementById("btn-lav-whatsapp").href = linkWhatsapp("", `Tela do lavador (fila, início e término das lavagens): ${linksLavagem.lavador}`);
+  const img = document.getElementById("lav-qr-img");
+  const src = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(linksLavagem.fila)}`;
+  if (img.getAttribute("src") !== src) img.src = src;
+}
+
+async function loadLavagens() {
+  const aviso = document.getElementById("lav-aviso");
+  const tbody = document.querySelector("#tbl-lavagens tbody");
+  aviso.textContent = "";
+  linksLavagem = null;
+  const inputMes = document.getElementById("lav-mes-painel");
+  if (!inputMes.value) inputMes.value = hojeISO().slice(0, 7);
+  const [ano, mes] = inputMes.value.split("-").map(Number);
+  const de = new Date(ano, mes - 1, 1).toISOString();
+  const ate = new Date(ano, mes, 1).toISOString();
+  tbody.innerHTML = '<tr><td colspan="11">Carregando…</td></tr>';
+  try {
+    await carregarLinksLavagem();
+    // O Supabase devolve no máximo 1000 linhas por vez: busca em blocos.
+    const linhas = [];
+    for (let inicio = 0; ; inicio += 1000) {
+      const { data, error } = await comTimeout(
+        db.from("op_lavagens").select("*").eq("setor_id", setorSelecionadoId).gte("chegada_em", de).lt("chegada_em", ate)
+          .order("chegada_em", { ascending: false }).range(inicio, inicio + 999)
+      );
+      if (error) throw new Error(error.message);
+      linhas.push(...data);
+      if (data.length < 1000) break;
+    }
+    lavagensCache = linhas;
+    // Fila de agora (últimas 48 h), independente do mês escolhido.
+    const { data: abertas, error: errAbertas } = await comTimeout(
+      db.from("op_lavagens").select("*").eq("setor_id", setorSelecionadoId).in("status", ["fila", "lavando"])
+        .gte("chegada_em", new Date(Date.now() - 48 * 3600000).toISOString()).order("chegada_em")
+    );
+    if (errAbertas) throw new Error(errAbertas.message);
+    renderFilaPainel(abertas);
+    renderLavagens();
+  } catch (e) {
+    aviso.textContent = erroLavagem(e);
+    tbody.innerHTML = '<tr><td colspan="11">—</td></tr>';
+    document.getElementById("lav-fila-painel").innerHTML = "";
+    document.getElementById("lav-resumo").textContent = "";
+  }
+}
+
+function renderFilaPainel(abertas) {
+  const lavando = abertas.filter((v) => v.status === "lavando");
+  // Mesma ordem da tela do lavador: preferenciais primeiro, depois chegada.
+  const fila = abertas.filter((v) => v.status === "fila").sort((a, b) => !!b.preferencial - !!a.preferencial);
+  const item = (v, marca, texto) =>
+    `<li>${marca} <strong>${escapeHtml(v.placa)}</strong> <span class="muted">${escapeHtml(v.tipo_veiculo)} · ${escapeHtml(v.solicitante)} · ${texto}</span> ${
+      v.preferencial ? `<span class="badge prio-alta">Preferencial · ${escapeHtml(v.preferencial)}</span>` : ""
+    }</li>`;
+  const itens = [
+    ...lavando.map((v) => item(v, "🚿", `início ${dataHora(v.inicio_em)} · ${escapeHtml(v.lavador)}`)),
+    ...fila.map((v, i) => item(v, `${i + 1}º`, `chegou ${dataHora(v.chegada_em)}`)),
+  ];
+  document.getElementById("lav-fila-painel").innerHTML = itens.length ? `<ul class="fila-lista">${itens.join("")}</ul>` : '<p class="muted">Nenhum veículo agora.</p>';
+}
+
+function renderLavagens() {
+  const busca = placaBuscada("lav-busca");
+  const lista = lavagensCache.filter((v) => !busca || v.placa.includes(busca));
+  const concluidas = lista.filter((v) => v.status === "concluida");
+  const media = (valores) => (valores.length ? textoMinutos(Math.round(valores.reduce((a, b) => a + b, 0) / valores.length)) : "—");
+  const contagem = (campo) => {
+    const totais = {};
+    concluidas.forEach((v) => (totais[v[campo]] = (totais[v[campo]] || 0) + 1));
+    return Object.entries(totais).sort((a, b) => b[1] - a[1]).map(([nome, n]) => `${escapeHtml(nome)}: ${n}`).join(" · ") || "—";
+  };
+  document.getElementById("lav-resumo").innerHTML = `
+    <strong>Lavagens concluídas: ${concluidas.length}</strong> (${concluidas.filter((v) => v.preferencial).length} preferenciais)
+    · espera média ${media(concluidas.map((v) => minutosEntre(v.chegada_em, v.inicio_em)).filter((m) => m != null))}
+    · lavagem média ${media(concluidas.map((v) => minutosEntre(v.inicio_em, v.fim_em)).filter((m) => m != null))}
+    <br><span class="muted">Por tipo: ${contagem("tipo_veiculo")}<br>Por lavador: ${contagem("lavador")}</span>`;
+
+  const tbody = document.querySelector("#tbl-lavagens tbody");
+  if (!lista.length) {
+    tbody.innerHTML = '<tr><td colspan="11">Nenhum registro neste mês.</td></tr>';
+    return;
+  }
+  const minutos = (m) => (m == null ? "—" : textoMinutos(m));
+  tbody.innerHTML = lista
+    .map((v) => {
+      const [rotulo, classe] = SITUACAO_LAVAGEM[v.status];
+      return `
+      <tr>
+        <td>${new Date(v.chegada_em).toLocaleDateString("pt-BR")} <strong>${escapeHtml(v.placa)}</strong>${
+          v.preferencial ? `<br><span class="badge prio-alta">${escapeHtml(v.preferencial)}</span>` : ""
+        }</td>
+        <td>${escapeHtml(v.tipo_veiculo)}</td>
+        <td>${escapeHtml(v.solicitante)}</td>
+        <td>${dataHora(v.chegada_em)}</td>
+        <td>${dataHora(v.inicio_em)}</td>
+        <td>${dataHora(v.fim_em)}</td>
+        <td>${minutos(minutosEntre(v.chegada_em, v.inicio_em))}</td>
+        <td>${minutos(minutosEntre(v.inicio_em, v.fim_em))}</td>
+        <td>${escapeHtml(v.lavador || "—")}</td>
+        <td><span class="badge ${classe}">${rotulo}</span></td>
+        <td class="acoes">
+          ${v.fotos.length ? `<button class="link-btn" data-acao="fotos" data-id="${v.id}">📷 ${v.fotos.length}</button>` : ""}
+          <button class="link-btn danger" data-acao="excluir" data-id="${v.id}">excluir</button>
+        </td>
+      </tr>`;
+    })
+    .join("");
+  tbody.querySelectorAll("[data-acao]").forEach((btn) => {
+    const registro = lavagensCache.find((v) => String(v.id) === btn.dataset.id);
+    btn.addEventListener("click", () => (btn.dataset.acao === "fotos" ? verFotos(registro) : excluirLavagem(registro)));
+  });
+}
+
+async function excluirLavagem(v) {
+  if (!confirm(`Excluir o registro do veículo ${v.placa} (${dataHora(v.chegada_em)})${v.fotos.length ? " e as fotos dele" : ""}? Não dá para desfazer.`)) return;
+  if (v.fotos.length) {
+    const { error } = await db.storage.from("op_fotos").remove(v.fotos);
+    if (error) return alert("Erro ao apagar as fotos: " + error.message);
+  }
+  const { error } = await db.from("op_lavagens").delete().eq("id", v.id);
+  if (error) return alert("Erro ao excluir: " + error.message);
+  loadLavagens();
+}
+
+// As fotos só são baixadas quando alguém pede para ver (economiza a cota).
+function verFotos(v) {
+  const dialogo = document.createElement("dialog");
+  dialogo.className = "dialogo-fotos";
+  const imagens = v.fotos
+    .map((caminho) => {
+      const url = db.storage.from("op_fotos").getPublicUrl(caminho).data.publicUrl;
+      return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener"><img src="${escapeHtml(url)}" alt="Foto do veículo ${escapeHtml(v.placa)}"></a>`;
+    })
+    .join("");
+  dialogo.innerHTML = `
+    <h3>${escapeHtml(v.placa)} · ${dataHora(v.chegada_em)}</h3>
+    ${v.observacao ? `<p>${escapeHtml(v.observacao)}</p>` : ""}
+    <div class="grade-fotos">${imagens}</div>
+    <button type="button" class="btn secondary">Fechar</button>`;
+  dialogo.querySelector("button").addEventListener("click", () => {
+    dialogo.close();
+    dialogo.remove();
+  });
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.appendChild(dialogo);
+  dialogo.showModal();
+}
+
+async function loadFotos() {
+  const tbody = document.querySelector("#tbl-fotos tbody");
+  const busca = placaBuscada("fotos-busca");
+  tbody.innerHTML = '<tr><td colspan="5">Carregando…</td></tr>';
+  try {
+    let consulta = db.from("op_lavagens").select("*").eq("setor_id", setorSelecionadoId).neq("fotos", "{}");
+    if (busca) consulta = consulta.ilike("placa", `%${busca}%`);
+    const { data, error } = await comTimeout(consulta.order("chegada_em", { ascending: false }).limit(60));
+    if (error) throw new Error(error.message);
+    if (!data.length) {
+      tbody.innerHTML = `<tr><td colspan="5">${busca ? "Nenhuma foto para essa placa." : "Nenhuma foto registrada ainda."}</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = data
+      .map(
+        (v) => `
+      <tr>
+        <td><strong>${escapeHtml(v.placa)}</strong> <span class="muted">${escapeHtml(v.tipo_veiculo)}</span></td>
+        <td>${new Date(v.chegada_em).toLocaleDateString("pt-BR")} ${dataHora(v.chegada_em).slice(-5)}</td>
+        <td>${escapeHtml(v.lavador || "—")}</td>
+        <td class="observacao">${escapeHtml(v.observacao || "—")}</td>
+        <td><button class="link-btn" data-id="${v.id}">ver ${v.fotos.length} foto(s)</button></td>
+      </tr>`
+      )
+      .join("");
+    tbody.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => verFotos(data.find((v) => String(v.id) === btn.dataset.id)));
+    });
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="5">${escapeHtml(erroLavagem(e))}</td></tr>`;
+  }
+}
+
+async function copiarLinkLavagem(botao, tipo) {
+  if (!linksLavagem) return;
+  try {
+    await navigator.clipboard.writeText(linksLavagem[tipo]);
+    const original = botao.textContent;
+    botao.textContent = "Copiado!";
+    setTimeout(() => (botao.textContent = original), 2000);
+  } catch {
+    prompt("Copie o link:", linksLavagem[tipo]);
+  }
+}
+
+document.getElementById("btn-lav-copiar").addEventListener("click", (e) => copiarLinkLavagem(e.currentTarget, "lavador"));
+document.getElementById("btn-lav-copiar-fila").addEventListener("click", (e) => copiarLinkLavagem(e.currentTarget, "fila"));
+document.getElementById("btn-lav-imprimir-qr").addEventListener("click", () => {
+  if (!linksLavagem) return;
+  document.body.classList.add("imprimir-qr-lavagem");
+  window.print();
+  document.body.classList.remove("imprimir-qr-lavagem");
+});
+document.getElementById("lav-mes-painel").addEventListener("change", loadLavagens);
+document.getElementById("btn-lav-atualizar").addEventListener("click", loadLavagens);
+document.getElementById("lav-busca").addEventListener("input", renderLavagens);
+document.getElementById("btn-fotos-buscar").addEventListener("click", loadFotos);
+document.getElementById("fotos-busca").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") loadFotos();
 });
 
 // ---------- cadastros: funcionarios ----------

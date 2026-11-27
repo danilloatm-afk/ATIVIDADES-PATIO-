@@ -1,6 +1,10 @@
 const SUPABASE_URL = "https://jvfyqvefznkpcvjaerta.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp2ZnlxdmVmem5rcGN2amFlcnRhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYyMTQ4NjgsImV4cCI6MjEwMTc5MDg2OH0.2Ef6LpZ61WM8myHBYeQGo3TuGqk5C3x36ER_sWRNPS4";
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+// Página pública: age sempre como anônimo, sem ler nem apagar a sessão do
+// painel que possa existir neste mesmo navegador.
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false, storageKey: "op-publico" },
+});
 
 const LS_OPERADOR = "op_horimetro_operador";
 const container = document.getElementById("horimetro-conteudo");
@@ -145,11 +149,6 @@ function renderFormulario(maquina) {
 }
 
 (async function init() {
-  // Página pública: se esse navegador tiver sessão do painel interno,
-  // encerra antes (as regras de acesso do operador valem para anônimo).
-  const { data: sessaoAtual } = await db.auth.getSession();
-  if (sessaoAtual.session) await db.auth.signOut();
-
   token = new URLSearchParams(location.search).get("m") || "";
   if (!token) {
     renderErro("Link inválido: nenhum código de máquina informado.");

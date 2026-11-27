@@ -51,6 +51,8 @@
     <button class="tab-btn" data-tab="atividades">Atividades</button>
     <button class="tab-btn" data-tab="alinhamentos">Alinhamentos</button>
     <button class="tab-btn" data-tab="maquinas">Máquinas</button>
+    <button class="tab-btn hidden" data-tab="lavagens">Lavagens</button>
+    <button class="tab-btn hidden" data-tab="fotos">Fotos dos veículos</button>
     <button class="tab-btn" data-tab="config">Configurações</button>
   </nav>
 </header>
@@ -347,6 +349,91 @@
             <th>Final do mês</th>
             <th>Horas trabalhadas</th>
             <th>Link do operador</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- LAVAGENS -->
+  <section id="tab-lavagens" class="tab-content">
+    <h2>Lavagens de veículos</h2>
+    <p id="lav-aviso" class="feedback error"></p>
+    <div class="cadastro-grid">
+      <div class="form-card">
+        <h3>Tela do lavador</h3>
+        <p class="muted">Para o pessoal do lavador, sem login: ver a fila, marcar início e término e tirar as fotos.</p>
+        <div class="filters">
+          <a id="btn-lav-abrir" class="btn primary" target="_blank" rel="noopener">Abrir</a>
+          <button type="button" id="btn-lav-copiar" class="btn secondary">Copiar link</button>
+          <a id="btn-lav-whatsapp" class="btn secondary" target="_blank" rel="noopener">WhatsApp</a>
+        </div>
+      </div>
+      <div class="form-card">
+        <h3>QR code do motorista</h3>
+        <p class="muted">Imprima e cole no lavador. O motorista lê, registra a chegada e entra na fila.</p>
+        <div id="imprimir-qr-lavagem-area" class="lav-qr">
+          <h3 class="so-impressao">Chegou para lavar? Leia o QR code e entre na fila</h3>
+          <img id="lav-qr-img" alt="QR code da fila do lavador">
+          <p class="so-impressao">Veículos preferenciais: ambulatório e cantina</p>
+        </div>
+        <div class="filters">
+          <button type="button" id="btn-lav-imprimir-qr" class="btn primary">Imprimir QR code</button>
+          <button type="button" id="btn-lav-copiar-fila" class="btn secondary">Copiar link</button>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="maq-subtitulo">Fila agora</h3>
+    <div id="lav-fila-painel"></div>
+
+    <h3 class="maq-subtitulo">Registros do mês</h3>
+    <div class="filters">
+      <input type="month" id="lav-mes-painel">
+      <input type="search" id="lav-busca" placeholder="Filtrar por placa">
+      <button type="button" id="btn-lav-atualizar" class="btn secondary">Atualizar</button>
+    </div>
+    <p id="lav-resumo" class="lav-resumo"></p>
+    <div class="table-wrap">
+      <table id="tbl-lavagens">
+        <thead>
+          <tr>
+            <th>Data / placa</th>
+            <th>Tipo</th>
+            <th>Motorista / setor</th>
+            <th>Chegada</th>
+            <th>Início</th>
+            <th>Término</th>
+            <th>Espera</th>
+            <th>Lavagem</th>
+            <th>Quem lavou</th>
+            <th>Situação</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- FOTOS DOS VEÍCULOS -->
+  <section id="tab-fotos" class="tab-content">
+    <h2>Fotos dos veículos</h2>
+    <p class="muted">Estado dos veículos registrado nas lavagens. Mostra os 60 registros com foto mais recentes; busque pela placa para ver o histórico de um veículo.</p>
+    <div class="filters">
+      <input type="search" id="fotos-busca" placeholder="Buscar placa">
+      <button type="button" id="btn-fotos-buscar" class="btn secondary">Buscar</button>
+    </div>
+    <div class="table-wrap">
+      <table id="tbl-fotos">
+        <thead>
+          <tr>
+            <th>Placa</th>
+            <th>Data</th>
+            <th>Quem lavou</th>
+            <th>Observação</th>
+            <th>Fotos</th>
           </tr>
         </thead>
         <tbody></tbody>

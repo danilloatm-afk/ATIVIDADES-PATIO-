@@ -338,6 +338,43 @@ th { color: var(--text-muted); font-weight: 600; font-size: 0.8rem; }
 .maq-hist td { white-space: normal; background: var(--bg); }
 .maq-hist-lista { margin: 0; padding-left: 1.1rem; font-size: 0.85rem; display: flex; flex-direction: column; gap: 0.25rem; }
 
+/* Lavador: fila, cartões, fotos e QR code */
+.fila-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.9rem; }
+.fila-lista li { padding: 0.5rem 0.6rem; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); }
+.fila-destaque { padding: 1rem; border: 2px solid var(--primary); border-radius: 10px; display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; }
+.fila-posicao { font-size: 2.4rem; color: var(--primary); }
+.fila-cartao { border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem; margin-bottom: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.fila-cartao.lavando { border: 2px solid var(--primary); }
+.fila-cartao textarea { width: 100%; }
+.fila-acoes { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.ocupado button, .ocupado select { pointer-events: none; opacity: 0.6; }
+.lav-incluir { margin: 1rem 0; }
+.lav-incluir summary { cursor: pointer; font-weight: 600; margin-bottom: 0.75rem; }
+.lav-resumo { font-size: 0.9rem; }
+.lav-qr { text-align: center; }
+.lav-qr img { width: 180px; height: 180px; background: #fff; }
+.so-impressao { display: none; }
+.dialogo-fotos { width: min(720px, 94vw); max-height: 90vh; overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; }
+.grade-fotos { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.5rem; margin-bottom: 1rem; }
+.grade-fotos img { width: 100%; border-radius: 6px; display: block; }
+
+/* Imprimir só o QR code da fila do lavador */
+@media print {
+  body.imprimir-qr-lavagem *:not(#imprimir-qr-lavagem-area):not(#imprimir-qr-lavagem-area *):not(:has(#imprimir-qr-lavagem-area)) {
+    display: none !important;
+  }
+  html:has(body.imprimir-qr-lavagem),
+  body.imprimir-qr-lavagem { height: auto !important; min-height: 0 !important; margin: 0; padding: 0; background: #fff; }
+  body.imprimir-qr-lavagem * { border: none !important; box-shadow: none !important; background: transparent !important; color: #000 !important; }
+  body.imprimir-qr-lavagem main,
+  body.imprimir-qr-lavagem #app-shell,
+  body.imprimir-qr-lavagem .tab-content,
+  body.imprimir-qr-lavagem .cadastro-grid,
+  body.imprimir-qr-lavagem .form-card { display: block !important; margin: 0; padding: 0; max-width: none; }
+  body.imprimir-qr-lavagem .so-impressao { display: block; font-size: 1.6rem; margin: 1.5rem 0; }
+  body.imprimir-qr-lavagem .lav-qr img { width: 12cm; height: 12cm; }
+}
+
 .cadastro-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

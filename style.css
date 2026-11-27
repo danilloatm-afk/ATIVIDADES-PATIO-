@@ -358,21 +358,21 @@ th { color: var(--text-muted); font-weight: 600; font-size: 0.8rem; }
 .grade-fotos { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.5rem; margin-bottom: 1rem; }
 .grade-fotos img { width: 100%; border-radius: 6px; display: block; }
 
-/* Imprimir só o QR code da fila do lavador */
+/* Imprimir só uma área (QR codes do lavador) */
 @media print {
-  body.imprimir-qr-lavagem *:not(#imprimir-qr-lavagem-area):not(#imprimir-qr-lavagem-area *):not(:has(#imprimir-qr-lavagem-area)) {
+  body.imprimir-area *:not(.alvo-impressao):not(.alvo-impressao *):not(:has(.alvo-impressao)) {
     display: none !important;
   }
-  html:has(body.imprimir-qr-lavagem),
-  body.imprimir-qr-lavagem { height: auto !important; min-height: 0 !important; margin: 0; padding: 0; background: #fff; }
-  body.imprimir-qr-lavagem * { border: none !important; box-shadow: none !important; background: transparent !important; color: #000 !important; }
-  body.imprimir-qr-lavagem main,
-  body.imprimir-qr-lavagem #app-shell,
-  body.imprimir-qr-lavagem .tab-content,
-  body.imprimir-qr-lavagem .cadastro-grid,
-  body.imprimir-qr-lavagem .form-card { display: block !important; margin: 0; padding: 0; max-width: none; }
-  body.imprimir-qr-lavagem .so-impressao { display: block; font-size: 1.6rem; margin: 1.5rem 0; }
-  body.imprimir-qr-lavagem .lav-qr img { width: 12cm; height: 12cm; }
+  html:has(body.imprimir-area),
+  body.imprimir-area { height: auto !important; min-height: 0 !important; margin: 0; padding: 0; background: #fff !important; }
+  body.imprimir-area * { border: none !important; box-shadow: none !important; background: transparent !important; color: #000 !important; }
+  body.imprimir-area main,
+  body.imprimir-area #app-shell,
+  body.imprimir-area .tab-content,
+  body.imprimir-area .cadastro-grid,
+  body.imprimir-area .form-card { display: block !important; margin: 0; padding: 0; max-width: none; }
+  body.imprimir-area .so-impressao { display: block; font-size: 1.6rem; margin: 1.5rem 0; }
+  body.imprimir-area .lav-qr img { width: 12cm; height: 12cm; }
 }
 
 .cadastro-grid {

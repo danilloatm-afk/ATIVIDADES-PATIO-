@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v52";
+const VERSAO_APP = "v53";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -1828,9 +1828,54 @@ async function carregarLinksLavagem() {
   };
   document.getElementById("btn-lav-abrir").href = linksLavagem.lavador;
   document.getElementById("btn-lav-whatsapp").href = linkWhatsapp("", `Tela do lavador (fila, início e término das lavagens): ${linksLavagem.lavador}`);
-  const img = document.getElementById("lav-qr-img");
-  const src = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(linksLavagem.fila)}`;
-  if (img.getAttribute("src") !== src) img.src = src;
+  await desenharQrCode("lav-qr-img", linksLavagem.fila);
+  await desenharQrCode("lav-qr-lavador-img", linksLavagem.lavador);
+}
+
+// Os QR codes do lavador são gerados no próprio aparelho: o link da equipe dá
+// controle da fila, então não é enviado a um site de terceiros.
+let bibliotecaQr = null;
+
+function carregarBibliotecaQr() {
+  if (!bibliotecaQr) {
+    bibliotecaQr = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js";
+      script.onload = resolve;
+      script.onerror = () => {
+        bibliotecaQr = null; // permite tentar de novo
+        script.remove();
+        reject(new Error("Não foi possível carregar o gerador de QR code. Confira a internet e toque em Atualizar."));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return bibliotecaQr;
+}
+
+async function desenharQrCode(idImagem, texto) {
+  await carregarBibliotecaQr();
+  const qr = qrcode(0, "M");
+  qr.addData(texto);
+  qr.make();
+  document.getElementById(idImagem).src = qr.createDataURL(10, 20);
+}
+
+// Imprime só a área indicada (ver regras "imprimir-area" no style.css).
+function imprimirArea(idArea) {
+  const area = document.getElementById(idArea);
+  area.classList.add("alvo-impressao");
+  document.body.classList.add("imprimir-area");
+  // No celular o print() volta antes de a página ser capturada: só limpa depois.
+  window.addEventListener(
+    "afterprint",
+    () => {
+      area.classList.remove("alvo-impressao");
+      document.body.classList.remove("imprimir-area");
+    },
+    { once: true }
+  );
+  window.print();
 }
 
 async function loadLavagens() {
@@ -2024,10 +2069,10 @@ async function copiarLinkLavagem(botao, tipo) {
 document.getElementById("btn-lav-copiar").addEventListener("click", (e) => copiarLinkLavagem(e.currentTarget, "lavador"));
 document.getElementById("btn-lav-copiar-fila").addEventListener("click", (e) => copiarLinkLavagem(e.currentTarget, "fila"));
 document.getElementById("btn-lav-imprimir-qr").addEventListener("click", () => {
-  if (!linksLavagem) return;
-  document.body.classList.add("imprimir-qr-lavagem");
-  window.print();
-  document.body.classList.remove("imprimir-qr-lavagem");
+  if (linksLavagem) imprimirArea("imprimir-qr-lavagem-area");
+});
+document.getElementById("btn-lav-imprimir-qr-lavador").addEventListener("click", () => {
+  if (linksLavagem) imprimirArea("imprimir-qr-lavador-area");
 });
 document.getElementById("lav-mes-painel").addEventListener("change", loadLavagens);
 document.getElementById("btn-lav-atualizar").addEventListener("click", loadLavagens);

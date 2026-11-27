@@ -363,9 +363,15 @@
     <div class="cadastro-grid">
       <div class="form-card">
         <h3>Tela do lavador</h3>
-        <p class="muted">Para o pessoal do lavador, sem login: ver a fila, marcar início e término e tirar as fotos.</p>
+        <p class="muted">Só para a equipe do lavador, sem login: ver a fila, marcar início e término e tirar as fotos. Não cole este QR code onde o motorista alcança.</p>
+        <div id="imprimir-qr-lavador-area" class="lav-qr">
+          <h3 class="so-impressao">EQUIPE DO LAVADOR: leia para abrir a tela de lavagens</h3>
+          <img id="lav-qr-lavador-img" alt="QR code da tela do lavador">
+          <p class="so-impressao">Uso exclusivo da equipe. Não é o QR code da fila dos motoristas.</p>
+        </div>
         <div class="filters">
-          <a id="btn-lav-abrir" class="btn primary" target="_blank" rel="noopener">Abrir</a>
+          <button type="button" id="btn-lav-imprimir-qr-lavador" class="btn primary">Imprimir QR code</button>
+          <a id="btn-lav-abrir" class="btn secondary" target="_blank" rel="noopener">Abrir</a>
           <button type="button" id="btn-lav-copiar" class="btn secondary">Copiar link</button>
           <a id="btn-lav-whatsapp" class="btn secondary" target="_blank" rel="noopener">WhatsApp</a>
         </div>

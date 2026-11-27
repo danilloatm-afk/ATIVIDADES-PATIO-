@@ -70,6 +70,10 @@ function camposVeiculo() {
         <option value="">Não</option>
         ${PREFERENCIAIS.map((p) => `<option value="${p}">Sim, ${p}</option>`).join("")}
       </select>
+    </label>
+    <label>
+      WhatsApp do motorista com DDD, para avisar quando ficar pronto (opcional)
+      <input type="tel" id="vei-telefone" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="Ex.: 61 99999-8888">
     </label>`;
 }
 
@@ -78,13 +82,18 @@ async function entrarNaFila(token) {
   const valor = (id) => document.getElementById(id).value.trim();
   const placa = normalizarPlaca(valor("vei-placa"));
   if (!placa || !valor("vei-tipo") || !valor("vei-solicitante")) throw new Error("Preencha placa, tipo e motorista/setor.");
-  const { data, error } = await db.rpc("op_fila_entrar", {
+  const telefone = valor("vei-telefone").replace(/\D/g, "");
+  if (telefone && !/^(55)?\d{10,11}$/.test(telefone)) throw new Error("WhatsApp inválido: informe o DDD e o número.");
+  const dados = {
     p_token: token,
     p_placa: placa,
     p_tipo: valor("vei-tipo"),
     p_solicitante: valor("vei-solicitante"),
     p_preferencial: valor("vei-preferencial"),
-  });
+  };
+  let { data, error } = await db.rpc("op_fila_entrar", telefone ? { ...dados, p_telefone: telefone } : dados);
+  // SQL do aviso ainda não rodado: entra na fila sem o telefone.
+  if (error && error.code === "PGRST202" && telefone) ({ data, error } = await db.rpc("op_fila_entrar", dados));
   if (error) throw new Error(error.message);
   return data;
 }

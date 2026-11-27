@@ -137,6 +137,33 @@ function cartao(v, posicao) {
     </div>`;
 }
 
+// Link do WhatsApp com a mensagem pronta para o motorista.
+function linkAviso(c) {
+  const texto = `Olá! A lavagem do veículo ${c.placa} foi concluída às ${hora(c.fim_em)}. Pode retirar no lavador.`;
+  return `https://wa.me/${c.telefone.replace(/\D/g, "")}?text=${encodeURIComponent(texto)}`;
+}
+
+function botaoAviso(c, classe) {
+  if (!c.telefone) return "";
+  return `<a class="${classe}" data-avisar="${c.id}" target="_blank" rel="noopener" href="${escapeHtml(linkAviso(c))}">${
+    c.avisado_em ? "avisar de novo" : "Avisar motorista no WhatsApp"
+  }</a>`;
+}
+
+// Prontos hoje que têm telefone e ainda não foram avisados ficam no topo.
+function renderAvisos(concluidas) {
+  const pendentes = concluidas.filter((c) => c.telefone && !c.avisado_em && Date.now() - new Date(c.fim_em) < 12 * 3600000);
+  document.getElementById("lav-avisar").innerHTML = pendentes
+    .map(
+      (c) => `
+    <div class="fila-destaque pronto">
+      <div><strong>${escapeHtml(c.placa)}</strong> pronto às ${hora(c.fim_em)}</div>
+      ${botaoAviso(c, "btn primary")}
+    </div>`
+    )
+    .join("");
+}
+
 function renderEstado(estado) {
   estadoAtual = estado;
   document.getElementById("lav-lavadores").innerHTML = estado.lavadores.map((n) => `<option value="${escapeHtml(n)}"></option>`).join("");
@@ -149,10 +176,23 @@ function renderEstado(estado) {
     ? `<ul class="fila-lista">${estado.concluidas
         .map(
           (c) =>
-            `<li><strong>${escapeHtml(c.placa)}</strong> <span class="muted">${hora(c.inicio_em)} até ${hora(c.fim_em)} (${duracao(c.inicio_em, c.fim_em)}) · ${escapeHtml(c.lavador)}${c.qtd_fotos ? ` · 📷 ${c.qtd_fotos}` : ""}</span></li>`
+            `<li><strong>${escapeHtml(c.placa)}</strong> <span class="muted">${hora(c.inicio_em)} até ${hora(c.fim_em)} (${duracao(c.inicio_em, c.fim_em)}) · ${escapeHtml(c.lavador)}${c.qtd_fotos ? ` · 📷 ${c.qtd_fotos}` : ""}${c.avisado_em ? ` · avisado ${hora(c.avisado_em)}` : ""}</span> ${botaoAviso(c, "link-btn")}</li>`
         )
         .join("")}</ul>`
     : '<p class="muted">Nenhuma lavagem concluída ainda.</p>';
+  renderAvisos(estado.concluidas);
+
+  // O toque abre o WhatsApp (o link segue normalmente) e marca como avisado.
+  document.querySelectorAll("[data-avisar]").forEach((link) => {
+    link.addEventListener("click", async () => {
+      try {
+        await acao(Number(link.dataset.avisar), "avisado");
+      } catch (e) {
+        console.warn("Não foi possível marcar como avisado:", e.message);
+      }
+      atualizar();
+    });
+  });
 
   document.querySelectorAll(".fila-cartao").forEach((el) => {
     const id = Number(el.dataset.id);
@@ -250,6 +290,7 @@ function montarPagina(setor) {
     </label>
     <datalist id="lav-lavadores"></datalist>
     <p id="lav-feedback" class="feedback"></p>
+    <div id="lav-avisar"></div>
     <h3>Em lavagem</h3>
     <div id="lav-andamento"></div>
     <h3>Fila</h3>

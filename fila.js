@@ -15,6 +15,42 @@ function guardarItem(valor) {
   } catch {}
 }
 
+// ---------- aviso de lavagem concluída (com a página aberta) ----------
+let audio = null;
+
+// O celular só libera som depois de um toque na página.
+function liberarSom() {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+  } catch {}
+}
+document.addEventListener("pointerdown", liberarSom);
+
+function apitar() {
+  if (!audio) return;
+  [0, 0.45, 0.9].forEach((inicio) => {
+    const nota = audio.createOscillator();
+    const volume = audio.createGain();
+    nota.frequency.value = 880;
+    volume.gain.value = 0.3;
+    nota.connect(volume).connect(audio.destination);
+    nota.start(audio.currentTime + inicio);
+    nota.stop(audio.currentTime + inicio + 0.3);
+  });
+}
+
+// Toca uma única vez por veículo.
+function alertarConclusao() {
+  const chave = `op_fila_avisado_${item}`;
+  try {
+    if (localStorage.getItem(chave)) return;
+    localStorage.setItem(chave, "1");
+  } catch {}
+  apitar();
+  navigator.vibrate?.([400, 200, 400, 200, 400]);
+}
+
 function montarPagina(setor) {
   document.title = `Fila · ${setor}`;
   container.innerHTML = `
@@ -76,15 +112,20 @@ function renderMinhaVez(estado) {
   } else if (meu.status === "lavando") {
     destaque = `Seu veículo está <strong>sendo lavado</strong> desde ${hora(meu.inicio_em)}.`;
   } else {
-    destaque = `Lavagem <strong>concluída</strong> às ${hora(meu.fim_em)}. Pode retirar o veículo.`;
+    destaque = `✅ Lavagem <strong>concluída</strong> às ${hora(meu.fim_em)}. Pode retirar o veículo.`;
     botao = '<button type="button" id="btn-novo-veiculo" class="btn secondary">Registrar outra chegada</button>';
   }
+  const pronto = meu.status === "concluida";
+  const dica = pronto ? "" : '<div class="muted">Deixe esta página aberta: ela apita quando o veículo ficar pronto.</div>';
   area.innerHTML = `
-    <div class="fila-destaque">
+    <div class="fila-destaque ${pronto ? "pronto" : ""}">
       <div><strong>${escapeHtml(meu.placa)}</strong> · chegada ${hora(meu.chegada_em)}</div>
       <div>${destaque}</div>
+      ${dica}
       ${botao}
     </div>`;
+  document.title = pronto ? `✅ Pronto: ${meu.placa}` : `Fila · ${estado.setor}`;
+  if (pronto) alertarConclusao();
 
   document.getElementById("btn-novo-veiculo")?.addEventListener("click", () => {
     guardarItem(null);
@@ -135,8 +176,9 @@ async function atualizar() {
     montarPagina(estado.setor);
     renderMinhaVez(estado);
     renderFila(estado);
-    // Só consulta com a tela visível, para economizar internet.
-    setInterval(() => !document.hidden && atualizar(), INTERVALO_ATUALIZACAO_MS);
+    // Com a tela escondida só consulta quem está esperando a própria vez, para
+    // o aviso poder tocar; os demais economizam internet.
+    setInterval(() => (!document.hidden || item) && atualizar(), INTERVALO_ATUALIZACAO_MS);
     document.addEventListener("visibilitychange", () => !document.hidden && atualizar());
   } catch (e) {
     renderErro("Erro ao carregar: " + e.message);

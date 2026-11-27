@@ -343,6 +343,9 @@ th { color: var(--text-muted); font-weight: 600; font-size: 0.8rem; }
 .fila-lista li { padding: 0.5rem 0.6rem; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); }
 .fila-destaque { padding: 1rem; border: 2px solid var(--primary); border-radius: 10px; display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; }
 .fila-posicao { font-size: 2.4rem; color: var(--primary); }
+.fila-destaque.pronto { border-color: var(--ok); background: var(--ok-bg); }
+#lav-avisar .fila-destaque { margin-bottom: 0.75rem; }
+#lav-avisar a.btn { text-decoration: none; }
 .fila-cartao { border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem; margin-bottom: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
 .fila-cartao.lavando { border: 2px solid var(--primary); }
 .fila-cartao textarea { width: 100%; }

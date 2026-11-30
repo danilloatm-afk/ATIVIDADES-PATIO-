@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v57";
+const VERSAO_APP = "v58";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -2264,6 +2264,61 @@ function renderIndicadores(registros) {
   preencherTabelaIndicador("tbl-ind-setor", setores, porSolicitante);
 }
 
+// Lavagens concluídas em cada um dos 12 meses que terminam no mês de "Até".
+// Pede só a contagem de cada mês, sem baixar os registros (poupa a cota).
+function contarLavagensPorMes(ateISO) {
+  const [ano, mes] = ateISO.split("-").map(Number);
+  return Promise.all(
+    Array.from({ length: 12 }, async (_, i) => {
+      const inicio = new Date(ano, mes - 12 + i, 1);
+      const fim = new Date(ano, mes - 11 + i, 1);
+      const { count, error } = await comTimeout(
+        db.from("op_lavagens").select("id", { count: "exact", head: true }).eq("setor_id", setorSelecionadoId)
+          .eq("status", "concluida").gte("chegada_em", inicio.toISOString()).lt("chegada_em", fim.toISOString())
+      );
+      if (error) throw new Error(error.message || "não foi possível contar as lavagens.");
+      return { inicio, total: count || 0 };
+    })
+  );
+}
+
+function renderGraficoMeses(meses) {
+  const maior = Math.max(1, ...meses.map((m) => m.total));
+  const total = meses.reduce((soma, m) => soma + m.total, 0);
+  const porExtenso = (d) => d.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const colunas = meses.map(({ inicio, total: n }, i) => {
+    const mes = inicio.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
+    // O ano aparece na primeira coluna e em cada janeiro.
+    const ano = i === 0 || inicio.getMonth() === 0 ? inicio.getFullYear() : "";
+    return `
+      <li class="coluna" title="${porExtenso(inicio)}: ${n} ${n === 1 ? "lavagem" : "lavagens"}">
+        <span class="coluna-area"><span class="coluna-valor${n ? "" : " zero"}">${n}</span>${n ? `<span class="coluna-barra" style="--p:${n / maior}"></span>` : ""}</span>
+        <span class="coluna-mes">${mes}<small>${ano}</small></span>
+      </li>`;
+  });
+  document.getElementById("ind-grafico").innerHTML = `
+    <p class="muted">Lavagens concluídas nos 12 meses até ${porExtenso(meses[meses.length - 1].inicio)} · total: ${total}</p>
+    <ol class="grafico-colunas">${colunas.join("")}</ol>
+    <details>
+      <summary>Ver em tabela</summary>
+      <table>
+        <thead><tr><th>Mês</th><th>Lavagens</th></tr></thead>
+        <tbody>${meses.map((m) => `<tr><td>${porExtenso(m.inicio)}</td><td>${m.total}</td></tr>`).join("")}</tbody>
+      </table>
+    </details>`;
+}
+
+async function loadGraficoMeses(pedido, ateISO) {
+  const area = document.getElementById("ind-grafico");
+  area.innerHTML = '<p class="muted">Carregando…</p>';
+  try {
+    const meses = await contarLavagensPorMes(ateISO);
+    if (pedido === pedidoIndicadores) renderGraficoMeses(meses);
+  } catch (e) {
+    if (pedido === pedidoIndicadores) area.innerHTML = `<p class="feedback error">${escapeHtml(erroLavagem(e))}</p>`;
+  }
+}
+
 function limparIndicadores(texto) {
   document.getElementById("ind-cards").innerHTML = "";
   document.querySelectorAll(".tbl-indicadores tbody").forEach((t) => (t.innerHTML = `<tr><td colspan="5">${texto}</td></tr>`));
@@ -2278,7 +2333,8 @@ async function loadIndicadores() {
   if (!inputAte.value) inputAte.value = hojeISO();
   aviso.textContent = "";
   limparIndicadores("Carregando…");
-  const dia = (iso, soma) => {
+  loadGraficoMeses(pedido, inputAte.value); // em paralelo com o resto da aba
+  const dia =(iso, soma) => {
     const [a, m, d] = iso.split("-").map(Number);
     return new Date(a, m - 1, d + soma).toISOString();
   };

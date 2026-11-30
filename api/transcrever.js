@@ -17,11 +17,16 @@ function textoDeQualquerCoisa(valor) {
   return valor == null ? "" : String(valor);
 }
 
+// Instruções da aba Feedback: mesmo formato de resposta da ata, com seções
+// próprias de uma conversa de feedback.
+const INSTRUCOES_FEEDBACK =
+  'Você transforma a transcrição de uma conversa de feedback entre líder e colaborador em um registro em português do Brasil. Responda em JSON válido no formato {"assunto": "...", "ata": "..."} — IMPORTANTE: tanto "assunto" quanto "ata" devem ser STRINGS de texto simples (nunca objetos ou listas aninhadas). "assunto" é um título de até 8 palavras do tema que ocupou mais tempo na conversa. "ata" é uma única string organizada em tópicos, com quebras de linha (\\n) dentro da própria string, nesta ordem e separando as seções por uma linha em branco: "Resumo:" (1-2 frases), "Pontos positivos:" (itens "- " com os elogios e pontos fortes ditos), "Pontos a melhorar:" (itens "- " com o que foi apontado para melhorar), "Fala do colaborador:" (itens "- " com opiniões, dificuldades e pedidos que o colaborador disse), "Outros assuntos:" (itens "- " para o que não se encaixa acima), "Combinados/ações:" (UM item "- " para cada combinado/próximo passo realmente dito, com o responsável quando citado; se nenhum, escreva apenas "Nenhum combinado registrado" e mais nada). Omita a seção inteira, incluindo o título, quando não houver nada para ela, exceto "Resumo:" e "Combinados/ações:". Cada item é UMA frase curta, de no máximo ~20 palavras, mantendo números, nomes e datas exatamente como falados. Se não estiver claro quem disse algo, não atribua a ninguém. A transcrição pode vir em vários trechos marcados com "=== Parte N ===" — trate tudo como UMA conversa só. A transcrição vem de áudio e pode ter palavras ouvidas errado: se um trecho não faz sentido, ignore-o. REGRA MAIS IMPORTANTE: use APENAS o que foi realmente dito. Não avalie nem julgue o colaborador por conta própria, não infira, não complete e não invente elogios, críticas, motivos, decisões ou conclusões.';
+
 // Manda a transcrição (de um áudio só, ou já concatenada de várias partes)
 // pro GPT formatar como ata curta. Extraído num helper porque é usado tanto
 // no fluxo normal (1 áudio) quanto no fluxo de consolidação final (várias
 // transcrições de uma reunião longa dividida em pedaços).
-async function formatarAta(apiKey, transcricao, modelo = "gpt-4o") {
+async function formatarAta(apiKey, transcricao, modelo = "gpt-4o", tipo = "alinhamento") {
   const ataResp = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -32,7 +37,7 @@ async function formatarAta(apiKey, transcricao, modelo = "gpt-4o") {
       messages: [
         {
           role: "system",
-          content:
+          content: tipo === "feedback" ? INSTRUCOES_FEEDBACK :
             'Você transforma a transcrição de uma conversa entre gestor e liderado em uma ata em português do Brasil. Responda em JSON válido no formato {"assunto": "...", "ata": "..."} — IMPORTANTE: tanto "assunto" quanto "ata" devem ser STRINGS de texto simples (nunca objetos ou listas aninhadas). "assunto" é um título de até 8 palavras do tema que ocupou MAIS TEMPO na conversa (não use a abertura nem a primeira frase). "ata" é uma única string organizada em tópicos, com quebras de linha (\n) dentro da própria string, no formato: "Resumo:" (1-2 frases), linha em branco, "Pontos discutidos:" (UM item "- " para CADA assunto diferente tratado na conversa: cobertura completa, se foram 15 assuntos liste 15; cada item é UMA frase curta, de no máximo ~20 palavras, dizendo o que foi dito sobre aquele assunto, mantendo números, valores, nomes e datas exatamente como falados; NÃO acrescente explicações, contexto ou conclusões que não foram ditas), linha em branco, "Outros assuntos:" (itens "- " para temas paralelos/pontuais fora do foco principal; omita a seção inteira, incluindo o título, se não houve nenhum), linha em branco, "Combinados/ações:" (UM item "- " para cada combinado/próximo passo realmente dito, com o responsável quando citado; se nenhum, escreva apenas "Nenhum combinado registrado" e mais nada). A transcrição pode vir em vários trechos marcados com "=== Parte N ===" (reunião longa dividida em pedaços) — trate tudo como UMA conversa só e gere UMA ata única, sem repetir títulos por parte. A transcrição vem de áudio e pode ter palavras ouvidas errado: se um trecho não faz sentido, ignore-o em vez de reproduzi-lo. REGRA MAIS IMPORTANTE: use APENAS o que foi realmente dito na transcrição. Não infira, não complete, não deduza e não invente números, decisões, nomes ou conclusões — o que não ficou claro, simplesmente não mencione.',
         },
         { role: "user", content: transcricao },
@@ -61,7 +66,7 @@ async function formatarAta(apiKey, transcricao, modelo = "gpt-4o") {
   // quebras antes de cada título e de cada item "- ".
   if (!ata.includes("\n")) {
     ata = ata
-      .replace(/\s+(Pontos discutidos:|Outros assuntos:|Combinados\/ações:)/g, "\n\n$1")
+      .replace(/\s+(Pontos discutidos:|Pontos positivos:|Pontos a melhorar:|Fala do colaborador:|Outros assuntos:|Combinados\/ações:)/g, "\n\n$1")
       .replace(/(:|\.)\s+-\s+(?=\S)/g, "$1\n- ")
       .replace(/\s+-\s+(?=[A-ZÀ-Ú])/g, "\n- ");
   }
@@ -93,11 +98,13 @@ module.exports = async (req, res) => {
   // Permite comparar modelos da ata (só valores conhecidos); padrão gpt-4o.
   const modeloAta = ["gpt-4o", "gpt-4o-mini"].includes(req.body?.modeloAta) ? req.body.modeloAta : "gpt-4o";
 
+  const tipo = req.body?.tipo === "feedback" ? "feedback" : "alinhamento";
+
   // Modo consolidação: já temos o texto transcrito (de uma ou mais partes de
   // uma reunião longa) e só precisamos formatar a ata final — pula o Whisper.
   if (transcricaoDireta) {
     try {
-      const { assunto, ata } = await formatarAta(apiKey, transcricaoDireta, modeloAta);
+      const { assunto, ata } = await formatarAta(apiKey, transcricaoDireta, modeloAta, tipo);
       res.status(200).json({ transcricao: transcricaoDireta, assunto, ata });
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -148,7 +155,7 @@ module.exports = async (req, res) => {
       return;
     }
 
-    const { assunto, ata } = await formatarAta(apiKey, transcricao, modeloAta);
+    const { assunto, ata } = await formatarAta(apiKey, transcricao, modeloAta, tipo);
 
     res.status(200).json({ transcricao, assunto, ata });
   } catch (err) {

@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v55";
+const VERSAO_APP = "v56";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -35,12 +35,7 @@ async function verificarAtualizacao() {
     const versao = texto.match(/CACHE_VERSION\s*=\s*"([^"]+)"/)?.[1];
     if (!versao || versao === VERSAO_APP) return;
 
-    const emUso =
-      gravacaoSegmentadaAtiva ||
-      !!audioBlobAlinhamento ||
-      segmentosFinalizados.length > 0 ||
-      !!document.getElementById("alin-assunto").value.trim() ||
-      !!document.getElementById("alin-observacao").value.trim();
+    const emUso = registrosConversa.some((r) => r.emUso());
     // Só recarrega sozinho uma vez por versão nova (evita loop se algo der errado).
     let jaRecarregou = false;
     try {
@@ -277,6 +272,7 @@ document.getElementById("setor-select").addEventListener("change", async (e) => 
   await refreshCadastros();
   loadPainel();
   if (document.getElementById("tab-atividades").classList.contains("active")) loadAtividades();
+  registrosConversa.find((r) => document.getElementById(`tab-${r.aba}`).classList.contains("active"))?.carregar();
   if (document.getElementById("tab-maquinas").classList.contains("active")) loadMaquinas();
   if (document.getElementById("tab-lavagens").classList.contains("active")) loadLavagens();
   if (document.getElementById("tab-fotos").classList.contains("active")) loadFotos();
@@ -346,7 +342,7 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
     if (btn.dataset.tab === "painel") loadPainel();
     if (btn.dataset.tab === "atividades") loadAtividades();
-    if (btn.dataset.tab === "alinhamentos") loadAlinhamentos();
+    registrosConversa.find((r) => r.aba === btn.dataset.tab)?.carregar();
     if (btn.dataset.tab === "maquinas") loadMaquinas();
     if (btn.dataset.tab === "lavagens") loadLavagens();
     if (btn.dataset.tab === "fotos") loadFotos();
@@ -389,7 +385,7 @@ function atualizarSelectsCadastro() {
     '<option value="">Todos os responsáveis</option>' + funcionariosCache.map((f) => `<option value="${f.id}">${escapeHtml(f.nome)}</option>`).join("");
   document.getElementById("fil-categoria").innerHTML =
     '<option value="">Todas as categorias</option>' + categoriasCache.map((c) => `<option value="${c.id}">${escapeHtml(c.nome)}</option>`).join("");
-  document.getElementById("alin-funcionario").innerHTML = '<option value="">Setor em geral</option>' + optsFunc;
+  registrosConversa.forEach((r) => r.preencherColaboradores(optsFunc));
 
   // setoresCache já vem filtrado pelo RLS (admin vê todos, líder só os
   // dele), então o select do funcionário usa a mesma lista pros dois papéis.
@@ -828,18 +824,7 @@ async function loadAtividades() {
 
 document.getElementById("btn-filtrar-atividades").addEventListener("click", loadAtividades);
 
-// ---------- alinhamentos ----------
-document.getElementById("alin-data").valueAsDate = new Date();
-
-// ---------- gravação + transcrição por IA do alinhamento ----------
-let mediaRecorderAlinhamento = null;
-let audioChunksAlinhamento = [];
-let audioBlobAlinhamento = null;
-let audioPathAlinhamento = null;
-let gravacaoInicioTs = null;
-let gravacaoTimerInterval = null;
-let mimeTypeGravacaoAtual = "";
-
+// ---------- registros de conversa com áudio (Alinhamentos e Feedback) ----------
 // Gravação segmentada: reuniões longas (1h30+) estouram o tempo que a
 // Vercel dá pra função de transcrição rodar, mesmo com o arquivo dentro do
 // limite de tamanho. A gravação ao vivo é cortada sozinha a cada
@@ -854,12 +839,6 @@ const DURACAO_SEGMENTO_MS = 10 * 60 * 1000;
 // Segmentos menores que isso são lixo (gravador parou sem capturar nada) e
 // não entram na lista — evita mandar arquivo vazio/corrompido pra IA.
 const TAMANHO_MINIMO_SEGMENTO_BYTES = 2000;
-let wakeLockGravacao = null;
-let segmentosGravados = [];
-let segmentosFinalizados = [];
-let gravacaoSegmentadaAtiva = false;
-let segmentoRestartInterval = null;
-
 // O Chrome grava em audio/webm, mas o Safari/iOS não suporta webm — grava
 // em audio/mp4 (ou nada, se nenhum dos dois funcionar). Fixar "webm" sempre
 // quebrava no iPhone; aqui pergunta pro navegador qual formato ele
@@ -965,12 +944,104 @@ async function comprimirAudio(blob, status) {
   }
 }
 
-// Sobe um segmento de gravação (independente do fluxo de audioBlobAlinhamento
+function formatarTimer(segundosTotais) {
+  const m = String(Math.floor(segundosTotais / 60)).padStart(2, "0");
+  const s = String(segundosTotais % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+// Janela de edição com campo de texto grande (o prompt() do navegador só
+// aceita uma linha e não serve pra editar/colar uma ata longa). Devolve
+// { assunto, observacao } ao salvar, ou null se cancelar.
+function abrirEditorRegistro(registro) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement("dialog");
+    dlg.style.cssText =
+      "width:min(760px,94vw);max-height:94vh;padding:1rem;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);";
+    dlg.innerHTML = `
+      <form method="dialog" style="display:flex;flex-direction:column;gap:0.7rem;">
+        <label>Assunto <input type="text" class="ed-assunto" style="width:100%;"></label>
+        <label>Observação <textarea class="ed-obs" rows="18" style="width:100%;resize:vertical;"></textarea></label>
+        <div style="display:flex;gap:0.5rem;justify-content:flex-end;">
+          <button type="button" class="btn secondary ed-cancelar">Cancelar</button>
+          <button type="button" class="btn primary ed-salvar">Salvar</button>
+        </div>
+      </form>`;
+    const campoAssunto = dlg.querySelector(".ed-assunto");
+    const campoObs = dlg.querySelector(".ed-obs");
+    campoAssunto.value = registro.assunto || "";
+    campoObs.value = registro.observacao || "";
+    let finalizado = false;
+    const finalizar = (resultado) => {
+      if (finalizado) return;
+      finalizado = true;
+      try {
+        dlg.close();
+      } catch {}
+      dlg.remove();
+      resolve(resultado);
+    };
+    dlg.querySelector(".ed-cancelar").addEventListener("click", () => finalizar(null));
+    dlg.querySelector(".ed-salvar").addEventListener("click", () =>
+      finalizar({ assunto: campoAssunto.value, observacao: campoObs.value.trim() })
+    );
+    // Esc (ou qualquer outro fechamento) cancela.
+    dlg.addEventListener("close", () => finalizar(null));
+    document.body.appendChild(dlg);
+    dlg.showModal();
+  });
+}
+
+function criarRegistroConversa(cfg) {
+const secao = document.getElementById(`tab-${cfg.aba}`);
+const el = (nome) => secao.querySelector(`[data-el="${nome}"]`);
+const bucket = () => db.storage.from(cfg.bucket);
+el("data").value = hojeISO();
+
+let mediaRecorderAlinhamento = null;
+let audioChunksAlinhamento = [];
+let audioBlobAlinhamento = null;
+let audioPathAlinhamento = null;
+let gravacaoInicioTs = null;
+let gravacaoTimerInterval = null;
+let mimeTypeGravacaoAtual = "";
+let wakeLockGravacao = null;
+let segmentosGravados = [];
+let segmentosFinalizados = [];
+let gravacaoSegmentadaAtiva = false;
+let segmentoRestartInterval = null;
+
+function erroAmigavel(mensagem) {
+  const faltaSql = cfg.sql && /schema cache|does not exist|Bucket not found/i.test(mensagem);
+  return faltaSql ? `Falta rodar o SQL ${cfg.sql} no Supabase.` : "Erro: " + mensagem;
+}
+
+// Bucket privado: um arquivo por pasta de setor e link temporário (1 hora).
+function novoCaminho(extensao) {
+  if (cfg.privado && !setorSelecionadoId) throw new Error("Selecione um setor no topo da tela.");
+  return `${cfg.privado ? `${setorSelecionadoId}/` : ""}${crypto.randomUUID()}.${extensao}`;
+}
+
+async function urlDoAudio(caminho) {
+  if (!cfg.privado) return bucket().getPublicUrl(caminho).data.publicUrl;
+  const { data, error } = await bucket().createSignedUrl(caminho, 3600);
+  if (error) throw new Error("Erro ao abrir o áudio: " + error.message);
+  return data.signedUrl;
+}
+
+async function linksDosAudios(caminhos) {
+  if (!caminhos.length) return {};
+  if (!cfg.privado) return Object.fromEntries(caminhos.map((c) => [c, bucket().getPublicUrl(c).data.publicUrl]));
+  const { data } = await bucket().createSignedUrls(caminhos, 3600);
+  return Object.fromEntries((data || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
+}
+
+// Sobe um segmento de gravação (independente do fluxo de audioBlob
 // / garantirAudioEnviado, que continua intocado) e devolve a URL pública.
 async function enviarSegmento(blob) {
   let blobFinal = blob;
   if (blob.size > LIMITE_BYTES_AUDIO) {
-    const status = document.getElementById("gravacao-status");
+    const status = el("status");
     const tamanhoOriginalMB = (blob.size / 1024 / 1024).toFixed(1);
     try {
       blobFinal = await comprimirAudio(blob, status);
@@ -982,12 +1053,12 @@ async function enviarSegmento(blob) {
     }
   }
   const tipoAudio = blobFinal.type || "audio/webm";
-  const nomeArquivo = `${crypto.randomUUID()}.${extensaoPara(tipoAudio)}`;
+  const nomeArquivo = novoCaminho(extensaoPara(tipoAudio));
   // Envia os bytes em vez do Blob direto: Blobs de MediaRecorder no Safari/iOS
   // às vezes falham no upload com "Load failed".
-  const { error: erroUpload } = await db.storage.from("op_audios").upload(nomeArquivo, await blobFinal.arrayBuffer(), { contentType: tipoAudio });
+  const { error: erroUpload } = await bucket().upload(nomeArquivo, await blobFinal.arrayBuffer(), { contentType: tipoAudio });
   if (erroUpload) throw new Error("Erro ao enviar segmento: " + erroUpload.message);
-  return `${SUPABASE_URL}/storage/v1/object/public/op_audios/${nomeArquivo}`;
+  return urlDoAudio(nomeArquivo);
 }
 
 // Transcreve uma gravação longa que foi dividida em vários segmentos: envia
@@ -1027,7 +1098,7 @@ async function transcreverSegmentos(segmentos, status) {
   const respAta = await fetch("/api/transcrever", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ transcricaoDireta: transcricaoCompleta }),
+    body: JSON.stringify({ transcricaoDireta: transcricaoCompleta, tipo: cfg.tipoIA }),
   });
   const textoRespAta = await respAta.text();
   let dataAta;
@@ -1039,22 +1110,16 @@ async function transcreverSegmentos(segmentos, status) {
   if (!respAta.ok) throw new Error("Ata consolidada: " + (dataAta.error || "Erro ao formatar."));
 
   const assuntoTexto = typeof dataAta.assunto === "string" ? dataAta.assunto : "";
-  if (assuntoTexto && !document.getElementById("alin-assunto").value.trim()) {
-    document.getElementById("alin-assunto").value = assuntoTexto;
+  if (assuntoTexto && !el("assunto").value.trim()) {
+    el("assunto").value = assuntoTexto;
   }
   const ataTexto = typeof dataAta.ata === "string" ? dataAta.ata : JSON.stringify(dataAta.ata, null, 2);
-  const obsAtual = document.getElementById("alin-observacao").value.trim();
-  document.getElementById("alin-observacao").value = obsAtual ? obsAtual + "\n\n" + ataTexto : ataTexto;
+  const obsAtual = el("observacao").value.trim();
+  el("observacao").value = obsAtual ? obsAtual + "\n\n" + ataTexto : ataTexto;
   status.textContent = "Transcrição completa (todas as partes) — revise o texto antes de salvar.";
 }
 
-function formatarTimer(segundosTotais) {
-  const m = String(Math.floor(segundosTotais / 60)).padStart(2, "0");
-  const s = String(segundosTotais % 60).padStart(2, "0");
-  return `${m}:${s}`;
-}
-
-function resetarGravacaoAlinhamento() {
+function resetarGravacao() {
   audioChunksAlinhamento = [];
   audioBlobAlinhamento = null;
   audioPathAlinhamento = null;
@@ -1063,13 +1128,13 @@ function resetarGravacaoAlinhamento() {
   segmentosFinalizados = [];
   gravacaoSegmentadaAtiva = false;
   clearInterval(segmentoRestartInterval);
-  document.getElementById("audio-preview").classList.add("hidden");
-  document.getElementById("audio-preview").src = "";
-  document.getElementById("btn-transcrever-audio").classList.add("hidden");
-  document.getElementById("btn-gravar-audio").classList.remove("hidden");
-  document.getElementById("btn-parar-gravacao").classList.add("hidden");
-  document.getElementById("gravacao-status").textContent = "";
-  document.getElementById("gravacao-timer").textContent = "00:00";
+  el("preview").classList.add("hidden");
+  el("preview").src = "";
+  el("transcrever").classList.add("hidden");
+  el("gravar").classList.remove("hidden");
+  el("parar").classList.add("hidden");
+  el("status").textContent = "";
+  el("timer").textContent = "00:00";
 }
 
 // Sobe audioBlobAlinhamento pro bucket op_audios (se ainda não tiver sido
@@ -1078,16 +1143,16 @@ function resetarGravacaoAlinhamento() {
 // tenha falhado.
 async function garantirAudioEnviado() {
   if (audioPathAlinhamento) {
-    return `${SUPABASE_URL}/storage/v1/object/public/op_audios/${audioPathAlinhamento}`;
+    return urlDoAudio(audioPathAlinhamento);
   }
   if (!audioBlobAlinhamento) throw new Error("Nenhum áudio gravado.");
   if (audioBlobAlinhamento.size > LIMITE_BYTES_AUDIO) {
-    const status = document.getElementById("gravacao-status");
+    const status = el("status");
     const tamanhoOriginalMB = (audioBlobAlinhamento.size / 1024 / 1024).toFixed(1);
     try {
       audioBlobAlinhamento = await comprimirAudio(audioBlobAlinhamento, status);
       mimeTypeGravacaoAtual = "audio/mpeg";
-      const preview = document.getElementById("audio-preview");
+      const preview = el("preview");
       preview.src = URL.createObjectURL(audioBlobAlinhamento);
     } catch (err) {
       throw new Error(
@@ -1103,15 +1168,15 @@ async function garantirAudioEnviado() {
     if (status) status.textContent = `Áudio comprimido de ${tamanhoOriginalMB}MB para ${(audioBlobAlinhamento.size / 1024 / 1024).toFixed(1)}MB. Enviando...`;
   }
   const tipoAudio = audioBlobAlinhamento.type || mimeTypeGravacaoAtual || "audio/webm";
-  const nomeArquivo = `${crypto.randomUUID()}.${extensaoPara(tipoAudio)}`;
-  const { error: erroUpload } = await db.storage.from("op_audios").upload(nomeArquivo, await audioBlobAlinhamento.arrayBuffer(), { contentType: tipoAudio });
+  const nomeArquivo = novoCaminho(extensaoPara(tipoAudio));
+  const { error: erroUpload } = await bucket().upload(nomeArquivo, await audioBlobAlinhamento.arrayBuffer(), { contentType: tipoAudio });
   if (erroUpload) throw new Error("Erro ao enviar áudio: " + erroUpload.message);
   audioPathAlinhamento = nomeArquivo;
-  return `${SUPABASE_URL}/storage/v1/object/public/op_audios/${nomeArquivo}`;
+  return urlDoAudio(nomeArquivo);
 }
 
-document.getElementById("btn-gravar-audio").addEventListener("click", async () => {
-  const status = document.getElementById("gravacao-status");
+el("gravar").addEventListener("click", async () => {
+  const status = el("status");
   status.textContent = "";
   if (!navigator.mediaDevices || !window.MediaRecorder) {
     status.textContent = "Seu navegador não suporta gravação de áudio.";
@@ -1175,20 +1240,20 @@ document.getElementById("btn-gravar-audio").addEventListener("click", async () =
         gravacaoSegmentadaAtiva = false;
         clearInterval(segmentoRestartInterval);
         clearInterval(gravacaoTimerInterval);
-        document.getElementById("btn-parar-gravacao").classList.add("hidden");
-        document.getElementById("btn-gravar-audio").classList.remove("hidden");
+        el("parar").classList.add("hidden");
+        el("gravar").classList.remove("hidden");
         stream.getTracks().forEach((t) => t.stop());
         if (wakeLockGravacao) {
           wakeLockGravacao.release().catch(() => {});
           wakeLockGravacao = null;
         }
-        const preview = document.getElementById("audio-preview");
+        const preview = el("preview");
 
         if (segmentosGravados.length === 0) {
           status.textContent = "Nenhum áudio foi capturado. No iPhone, mantenha a tela ligada e o app aberto durante toda a gravação.";
           return;
         }
-        document.getElementById("btn-transcrever-audio").classList.remove("hidden");
+        el("transcrever").classList.remove("hidden");
 
         if (segmentosGravados.length > 1) {
           // Gravação longa, dividida em partes — mantém só o fluxo novo
@@ -1199,7 +1264,7 @@ document.getElementById("btn-gravar-audio").addEventListener("click", async () =
           preview.src = URL.createObjectURL(segmentosGravados[segmentosGravados.length - 1]);
           preview.classList.remove("hidden");
           const tamanhos = segmentosGravados.map((s) => Math.round(s.size / 1024) + "KB").join(", ");
-          status.textContent = `Gravação longa dividida em ${segmentosGravados.length} partes automaticamente (${tamanhos}). Clique em "Transcrever com IA" para processar todas, ou salve o alinhamento direto (sem áudio anexado).`;
+          status.textContent = `Gravação longa dividida em ${segmentosGravados.length} partes automaticamente (${tamanhos}). Clique em "Transcrever com IA" para processar todas, ou salve o ${cfg.nome} direto (sem áudio anexado).`;
           return;
         }
 
@@ -1210,7 +1275,7 @@ document.getElementById("btn-gravar-audio").addEventListener("click", async () =
         preview.classList.remove("hidden");
         try {
           await garantirAudioEnviado();
-          status.textContent = "Áudio salvo. Clique em \"Transcrever com IA\" para gerar a ata automaticamente, ou salve o alinhamento direto.";
+          status.textContent = `Áudio salvo. Clique em "Transcrever com IA" para gerar a ata automaticamente, ou salve o ${cfg.nome} direto.`;
         } catch (err) {
           status.textContent = "Gravação pronta, mas houve erro ao salvar o áudio: " + err.message;
         }
@@ -1220,7 +1285,7 @@ document.getElementById("btn-gravar-audio").addEventListener("click", async () =
     iniciarSegmento();
     mediaRecorderAlinhamento.start();
     gravacaoInicioTs = Date.now();
-    document.getElementById("gravacao-timer").textContent = "00:00";
+    el("timer").textContent = "00:00";
     clearInterval(gravacaoTimerInterval);
     clearInterval(segmentoRestartInterval);
     // Corta a gravação técnica a cada DURACAO_SEGMENTO_MS (o onstop acima
@@ -1234,34 +1299,34 @@ document.getElementById("btn-gravar-audio").addEventListener("click", async () =
     }, DURACAO_SEGMENTO_MS);
     gravacaoTimerInterval = setInterval(() => {
       const segundos = Math.floor((Date.now() - gravacaoInicioTs) / 1000);
-      document.getElementById("gravacao-timer").textContent = formatarTimer(segundos);
+      el("timer").textContent = formatarTimer(segundos);
     }, 1000);
-    document.getElementById("btn-gravar-audio").classList.add("hidden");
-    document.getElementById("btn-parar-gravacao").classList.remove("hidden");
-    document.getElementById("btn-transcrever-audio").classList.add("hidden");
-    document.getElementById("audio-preview").classList.add("hidden");
+    el("gravar").classList.add("hidden");
+    el("parar").classList.remove("hidden");
+    el("transcrever").classList.add("hidden");
+    el("preview").classList.add("hidden");
     audioPathAlinhamento = null;
   } catch (err) {
     status.textContent = "Não foi possível acessar o microfone: " + err.message;
   }
 });
 
-document.getElementById("btn-parar-gravacao").addEventListener("click", () => {
+el("parar").addEventListener("click", () => {
   gravacaoSegmentadaAtiva = false;
   clearInterval(segmentoRestartInterval);
   if (mediaRecorderAlinhamento && mediaRecorderAlinhamento.state !== "inactive") {
     mediaRecorderAlinhamento.stop();
   }
   clearInterval(gravacaoTimerInterval);
-  document.getElementById("btn-parar-gravacao").classList.add("hidden");
-  document.getElementById("btn-gravar-audio").classList.remove("hidden");
+  el("parar").classList.add("hidden");
+  el("gravar").classList.remove("hidden");
 });
 
-document.getElementById("btn-usar-audio-arquivo").addEventListener("click", () => {
-  document.getElementById("input-audio-arquivo").click();
+el("arquivo").addEventListener("click", () => {
+  el("input-arquivo").click();
 });
 
-document.getElementById("input-audio-arquivo").addEventListener("change", (e) => {
+el("input-arquivo").addEventListener("change", (e) => {
   const arquivo = e.target.files[0];
   e.target.value = "";
   if (!arquivo) return;
@@ -1270,20 +1335,20 @@ document.getElementById("input-audio-arquivo").addEventListener("change", (e) =>
   audioPathAlinhamento = null;
   segmentosGravados = [];
   segmentosFinalizados = [];
-  const preview = document.getElementById("audio-preview");
+  const preview = el("preview");
   preview.src = URL.createObjectURL(arquivo);
   preview.classList.remove("hidden");
-  document.getElementById("btn-transcrever-audio").classList.remove("hidden");
+  el("transcrever").classList.remove("hidden");
   const tamanhoMB = (arquivo.size / 1024 / 1024).toFixed(1);
-  document.getElementById("gravacao-status").textContent =
+  el("status").textContent =
     arquivo.size > LIMITE_BYTES_AUDIO
       ? `Arquivo carregado (${tamanhoMB}MB) — acima do limite da IA, será comprimido automaticamente ao transcrever/salvar.`
       : `Arquivo carregado (${tamanhoMB}MB). Pode transcrever com IA ou salvar direto.`;
 });
 
-document.getElementById("btn-transcrever-audio").addEventListener("click", async () => {
-  const status = document.getElementById("gravacao-status");
-  const btn = document.getElementById("btn-transcrever-audio");
+el("transcrever").addEventListener("click", async () => {
+  const status = el("status");
+  const btn = el("transcrever");
 
   if (segmentosFinalizados.length > 1) {
     // Gravação longa cortada automaticamente em partes — fluxo separado,
@@ -1310,7 +1375,7 @@ document.getElementById("btn-transcrever-audio").addEventListener("click", async
     const resp = await fetch("/api/transcrever", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ audioUrl }),
+      body: JSON.stringify({ audioUrl, tipo: cfg.tipoIA }),
     });
     const textoResp = await resp.text();
     let data;
@@ -1328,12 +1393,12 @@ document.getElementById("btn-transcrever-audio").addEventListener("click", async
     if (!resp.ok) throw new Error(data.error || "Erro ao transcrever.");
 
     const assuntoTexto = typeof data.assunto === "string" ? data.assunto : "";
-    if (assuntoTexto && !document.getElementById("alin-assunto").value.trim()) {
-      document.getElementById("alin-assunto").value = assuntoTexto;
+    if (assuntoTexto && !el("assunto").value.trim()) {
+      el("assunto").value = assuntoTexto;
     }
     const ataTexto = typeof data.ata === "string" ? data.ata : JSON.stringify(data.ata, null, 2);
-    const obsAtual = document.getElementById("alin-observacao").value.trim();
-    document.getElementById("alin-observacao").value = obsAtual ? obsAtual + "\n\n" + ataTexto : ataTexto;
+    const obsAtual = el("observacao").value.trim();
+    el("observacao").value = obsAtual ? obsAtual + "\n\n" + ataTexto : ataTexto;
     status.textContent = "Transcrição pronta — revise o texto antes de salvar.";
   } catch (err) {
     status.textContent = "Erro: " + err.message;
@@ -1342,89 +1407,56 @@ document.getElementById("btn-transcrever-audio").addEventListener("click", async
   }
 });
 
-document.getElementById("form-alinhamento").addEventListener("submit", async (e) => {
+el("form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const feedback = document.getElementById("alin-feedback");
+  const feedback = el("mensagem");
   feedback.textContent = "";
   feedback.className = "feedback";
 
   if (!setorSelecionadoId) {
-    feedback.textContent = "Selecione um setor no topo da tela antes de registrar um alinhamento.";
+    feedback.textContent = `Selecione um setor no topo da tela antes de registrar um ${cfg.nome}.`;
     feedback.className = "feedback error";
     return;
   }
 
-  const assunto = document.getElementById("alin-assunto").value.trim();
+  const assunto = el("assunto").value.trim();
   if (!assunto) return;
+
+  // O áudio privado fica na pasta do setor em que foi enviado.
+  if (cfg.privado && audioPathAlinhamento && !audioPathAlinhamento.startsWith(`${setorSelecionadoId}/`)) {
+    feedback.textContent = "Este áudio foi gravado com outro setor selecionado. Volte para aquele setor para salvar.";
+    feedback.className = "feedback error";
+    return;
+  }
 
   const payload = {
     setor_id: Number(setorSelecionadoId),
-    funcionario_id: document.getElementById("alin-funcionario").value || null,
+    funcionario_id: el("funcionario").value || null,
     assunto,
-    data: document.getElementById("alin-data").value,
-    observacao: document.getElementById("alin-observacao").value.trim(),
+    data: el("data").value,
+    observacao: el("observacao").value.trim(),
     audio_path: audioPathAlinhamento,
   };
 
   try {
-    const { error } = await db.from("op_alinhamentos").insert(payload);
+    const { error } = await db.from(cfg.tabela).insert(payload);
     if (error) throw new Error(error.message);
-    feedback.textContent = "Alinhamento registrado com sucesso!";
+    feedback.textContent = `${cfg.Nome} registrado com sucesso!`;
     feedback.className = "feedback success";
-    document.getElementById("form-alinhamento").reset();
-    resetarGravacaoAlinhamento();
-    document.getElementById("alin-data").valueAsDate = new Date();
-    loadAlinhamentos();
+    el("form").reset();
+    resetarGravacao();
+    el("data").value = hojeISO();
+    carregar();
   } catch (err) {
-    feedback.textContent = "Erro: " + err.message;
+    feedback.textContent = erroAmigavel(err.message);
     feedback.className = "feedback error";
   }
 });
 
-// Janela de edição com campo de texto grande (o prompt() do navegador só
-// aceita uma linha e não serve pra editar/colar uma ata longa). Devolve
-// { assunto, observacao } ao salvar, ou null se cancelar.
-function abrirEditorAlinhamento(alinhamento) {
-  return new Promise((resolve) => {
-    const dlg = document.createElement("dialog");
-    dlg.style.cssText =
-      "width:min(760px,94vw);max-height:94vh;padding:1rem;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);";
-    dlg.innerHTML = `
-      <form method="dialog" style="display:flex;flex-direction:column;gap:0.7rem;">
-        <label>Assunto <input type="text" class="ed-assunto" style="width:100%;"></label>
-        <label>Observação <textarea class="ed-obs" rows="18" style="width:100%;resize:vertical;"></textarea></label>
-        <div style="display:flex;gap:0.5rem;justify-content:flex-end;">
-          <button type="button" class="btn secondary ed-cancelar">Cancelar</button>
-          <button type="button" class="btn primary ed-salvar">Salvar</button>
-        </div>
-      </form>`;
-    const campoAssunto = dlg.querySelector(".ed-assunto");
-    const campoObs = dlg.querySelector(".ed-obs");
-    campoAssunto.value = alinhamento.assunto || "";
-    campoObs.value = alinhamento.observacao || "";
-    let finalizado = false;
-    const finalizar = (resultado) => {
-      if (finalizado) return;
-      finalizado = true;
-      try {
-        dlg.close();
-      } catch {}
-      dlg.remove();
-      resolve(resultado);
-    };
-    dlg.querySelector(".ed-cancelar").addEventListener("click", () => finalizar(null));
-    dlg.querySelector(".ed-salvar").addEventListener("click", () =>
-      finalizar({ assunto: campoAssunto.value, observacao: campoObs.value.trim() })
-    );
-    // Esc (ou qualquer outro fechamento) cancela.
-    dlg.addEventListener("close", () => finalizar(null));
-    document.body.appendChild(dlg);
-    dlg.showModal();
-  });
-}
-
-async function loadAlinhamentos() {
-  const tbody = document.querySelector("#tbl-alinhamentos tbody");
+async function carregar() {
+  const tbody = el("tabela").querySelector("tbody");
+  const area = document.getElementById("imprimir-alinhamento-area");
+  if (secao.contains(area)) area.firstElementChild.innerHTML = "";
   if (!setorSelecionadoId) {
     tbody.innerHTML = '<tr><td colspan="5">Nenhum setor selecionado.</td></tr>';
     return;
@@ -1434,7 +1466,7 @@ async function loadAlinhamentos() {
   try {
     const { data: rows, error } = await comTimeout(
       db
-        .from("op_alinhamentos")
+        .from(cfg.tabela)
         .select("*, op_funcionarios(nome)")
         .eq("setor_id", setorSelecionadoId)
         .order("data", { ascending: false })
@@ -1443,22 +1475,23 @@ async function loadAlinhamentos() {
     if (error) throw new Error(error.message);
 
     if (rows.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5">Nenhum alinhamento registrado ainda.</td></tr>';
+      tbody.innerHTML = `<tr><td colspan="5">Nenhum ${cfg.nome} registrado ainda.</td></tr>`;
       return;
     }
 
+    const links = await linksDosAudios(rows.map((a) => a.audio_path).filter(Boolean));
     tbody.innerHTML = rows
       .map((a) => {
         let acoes = `<button class="link-btn" data-id="${a.id}" data-acao="editar">editar</button> `;
         acoes += `<button class="link-btn" data-id="${a.id}" data-acao="pdf">PDF</button> `;
         if (souAdmin()) acoes += `<button class="link-btn danger" data-id="${a.id}" data-acao="excluir">excluir</button>`;
-        const audioTag = a.audio_path
-          ? `<audio controls preload="none" src="${SUPABASE_URL}/storage/v1/object/public/op_audios/${escapeHtml(a.audio_path)}"></audio>`
+        const audioTag = links[a.audio_path]
+          ? `<audio controls preload="none" src="${escapeHtml(links[a.audio_path])}"></audio>`
           : "";
         return `
         <tr>
           <td>${formatDate(a.data)}</td>
-          <td>${escapeHtml(a.op_funcionarios?.nome || "Setor em geral")}</td>
+          <td>${escapeHtml(a.op_funcionarios?.nome || cfg.semColaborador)}</td>
           <td>${escapeHtml(a.assunto)}</td>
           <td class="observacao">${a.observacao ? escapeHtml(a.observacao).replace(/\n/g, "<br>") : '<span class="muted">—</span>'}${audioTag}</td>
           <td class="acoes">${acoes}</td>
@@ -1473,10 +1506,12 @@ async function loadAlinhamentos() {
         if (acao === "pdf") {
           const alinhamento = rows.find((a) => String(a.id) === String(id));
           if (!alinhamento) return;
-          const nomeColaborador = alinhamento.op_funcionarios?.nome || "Setor em geral";
+          const nomeColaborador = alinhamento.op_funcionarios?.nome || cfg.semColaborador;
+          // A área de impressão precisa estar dentro da aba visível.
+          secao.appendChild(area);
           document.getElementById("imprimir-alinhamento-conteudo").innerHTML = `
             <h2>${escapeHtml(alinhamento.assunto)}</h2>
-            <p class="muted">${escapeHtml(nomeColaborador)} · ${formatDate(alinhamento.data)}</p>
+            <p class="muted">${cfg.Nome} · ${escapeHtml(nomeColaborador)} · ${formatDate(alinhamento.data)}</p>
             <div class="ata-texto">${alinhamento.observacao ? escapeHtml(alinhamento.observacao) : "Sem observação registrada."}</div>
           `;
           document.body.classList.add("imprimir-alinhamento");
@@ -1485,13 +1520,19 @@ async function loadAlinhamentos() {
           return;
         }
         if (acao === "excluir") {
-          if (!confirm("Excluir este alinhamento?")) return;
-          await db.from("op_alinhamentos").delete().eq("id", id);
+          if (!confirm(`Excluir este ${cfg.nome}?`)) return;
+          const caminho = rows.find((a) => String(a.id) === String(id))?.audio_path;
+          if (cfg.privado && caminho) {
+            const { error } = await bucket().remove([caminho]);
+            if (error) return alert("Erro ao apagar o áudio: " + error.message);
+          }
+          const { error } = await db.from(cfg.tabela).delete().eq("id", id);
+          if (error) return alert("Erro ao excluir: " + error.message);
         } else if (acao === "editar") {
           const alinhamento = rows.find((a) => String(a.id) === String(id));
           if (!alinhamento) return;
 
-          const edicao = await abrirEditorAlinhamento(alinhamento);
+          const edicao = await abrirEditorRegistro(alinhamento);
           if (!edicao) return;
           const assuntoLimpo = edicao.assunto.trim();
           if (!assuntoLimpo) return alert("O assunto não pode ficar vazio.");
@@ -1502,16 +1543,46 @@ async function loadAlinhamentos() {
           if (novaObs.trim() !== alinhamento.observacao) payload.observacao = novaObs.trim();
 
           if (Object.keys(payload).length === 0) return;
-          const { error } = await db.from("op_alinhamentos").update(payload).eq("id", id);
-          if (error) return alert("Erro ao editar alinhamento: " + error.message);
+          const { error } = await db.from(cfg.tabela).update(payload).eq("id", id);
+          if (error) return alert(`Erro ao editar ${cfg.nome}: ` + error.message);
         }
-        loadAlinhamentos();
+        carregar();
       });
     });
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="5">Erro: ${e.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5">${escapeHtml(erroAmigavel(e.message))}</td></tr>`;
   }
 }
+
+// Há gravação ou texto ainda não salvo nesta aba?
+function emUso() {
+  return (
+    gravacaoSegmentadaAtiva ||
+    !!audioBlobAlinhamento ||
+    segmentosFinalizados.length > 0 ||
+    !!el("assunto").value.trim() ||
+    !!el("observacao").value.trim()
+  );
+}
+
+function preencherColaboradores(opcoes) {
+  el("funcionario").innerHTML = `<option value="">${cfg.semColaborador}</option>` + opcoes;
+}
+
+return { aba: cfg.aba, carregar, emUso, preencherColaboradores };
+}
+
+const registrosConversa = [
+  criarRegistroConversa({
+    aba: "alinhamentos", nome: "alinhamento", Nome: "Alinhamento", semColaborador: "Setor em geral",
+    tabela: "op_alinhamentos", bucket: "op_audios", privado: false, tipoIA: "alinhamento",
+  }),
+  criarRegistroConversa({
+    aba: "feedback", nome: "feedback", Nome: "Feedback", semColaborador: "Equipe em geral",
+    tabela: "op_feedbacks", bucket: "op_feedback_audios", privado: true, tipoIA: "feedback",
+    sql: "supabase-migration-feedback.sql",
+  }),
+];
 
 // ---------- máquinas (só setor de Terraplanagem) ----------
 let maquinasCache = [];

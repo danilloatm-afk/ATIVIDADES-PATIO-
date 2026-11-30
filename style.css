@@ -442,7 +442,7 @@ th { color: var(--text-muted); font-weight: 600; font-size: 0.8rem; }
   flex-wrap: wrap;
 }
 
-#audio-preview {
+.audio-preview {
   width: 100%;
 }
 

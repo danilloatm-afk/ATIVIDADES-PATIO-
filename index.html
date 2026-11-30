@@ -50,6 +50,7 @@
     <button class="tab-btn" data-tab="nova">Nova atividade</button>
     <button class="tab-btn" data-tab="atividades">Atividades</button>
     <button class="tab-btn" data-tab="alinhamentos">Alinhamentos</button>
+    <button class="tab-btn" data-tab="feedback">Feedback</button>
     <button class="tab-btn" data-tab="maquinas">Máquinas</button>
     <button class="tab-btn hidden" data-tab="lavagens">Lavagens</button>
     <button class="tab-btn hidden" data-tab="fotos">Fotos dos veículos</button>
@@ -253,40 +254,40 @@
   <!-- ALINHAMENTOS -->
   <section id="tab-alinhamentos" class="tab-content">
     <h2>Registrar alinhamento</h2>
-    <form id="form-alinhamento" class="form-card">
+    <form data-el="form" class="form-card">
       <label>
         Colaborador (opcional)
-        <select id="alin-funcionario">
+        <select data-el="funcionario">
           <option value="">Setor em geral</option>
         </select>
       </label>
       <div class="gravacao-audio">
-        <button id="btn-gravar-audio" type="button" class="btn secondary small">🎙️ Gravar conversa</button>
-        <button id="btn-parar-gravacao" type="button" class="btn secondary small hidden">⏹️ Parar (<span id="gravacao-timer">00:00</span>)</button>
-        <button id="btn-usar-audio-arquivo" type="button" class="btn secondary small">📂 Usar áudio do computador</button>
-        <input type="file" id="input-audio-arquivo" accept="audio/*" class="hidden">
-        <button id="btn-transcrever-audio" type="button" class="btn secondary small hidden">✨ Transcrever com IA</button>        <span id="gravacao-status" class="muted"></span>
+        <button data-el="gravar" type="button" class="btn secondary small">🎙️ Gravar conversa</button>
+        <button data-el="parar" type="button" class="btn secondary small hidden">⏹️ Parar (<span data-el="timer">00:00</span>)</button>
+        <button data-el="arquivo" type="button" class="btn secondary small">📂 Usar áudio do computador</button>
+        <input type="file" data-el="input-arquivo" accept="audio/*" class="hidden">
+        <button data-el="transcrever" type="button" class="btn secondary small hidden">✨ Transcrever com IA</button>        <span data-el="status" class="muted"></span>
       </div>
-      <audio id="audio-preview" class="hidden" controls></audio>
+      <audio data-el="preview" class="audio-preview hidden" controls></audio>
       <label>
         Assunto
-        <input type="text" id="alin-assunto" placeholder="Ex: Combinado de horário de entrada" required>
+        <input type="text" data-el="assunto" placeholder="Ex: Combinado de horário de entrada" required>
       </label>
       <label>
         Data
-        <input type="date" id="alin-data" required>
+        <input type="date" data-el="data" required>
       </label>
       <label>
         Observação
-        <textarea id="alin-observacao" rows="4" placeholder="Detalhes do que foi tratado"></textarea>
+        <textarea data-el="observacao" rows="4" placeholder="Detalhes do que foi tratado"></textarea>
       </label>
       <button type="submit" class="btn primary">Salvar alinhamento</button>
-      <p id="alin-feedback" class="feedback"></p>
+      <p data-el="mensagem" class="feedback"></p>
     </form>
 
     <h2 class="mt">Histórico de alinhamentos</h2>
     <div class="table-wrap">
-      <table id="tbl-alinhamentos">
+      <table data-el="tabela">
         <thead>
           <tr>
             <th>Data</th>
@@ -303,6 +304,59 @@
     <div id="imprimir-alinhamento-area">
       <div id="imprimir-alinhamento-conteudo"></div>
     </div>
+  </section>
+
+  <!-- FEEDBACK -->
+  <section id="tab-feedback" class="tab-content">
+    <h2>Registrar feedback</h2>
+    <p class="muted">Visível só para o administrador e o líder do setor. Avise o colaborador antes de gravar a conversa.</p>
+    <form data-el="form" class="form-card">
+      <label>
+        Colaborador (opcional)
+        <select data-el="funcionario">
+          <option value="">Equipe em geral</option>
+        </select>
+      </label>
+      <div class="gravacao-audio">
+        <button data-el="gravar" type="button" class="btn secondary small">🎙️ Gravar conversa</button>
+        <button data-el="parar" type="button" class="btn secondary small hidden">⏹️ Parar (<span data-el="timer">00:00</span>)</button>
+        <button data-el="arquivo" type="button" class="btn secondary small">📂 Usar áudio do computador</button>
+        <input type="file" data-el="input-arquivo" accept="audio/*" class="hidden">
+        <button data-el="transcrever" type="button" class="btn secondary small hidden">✨ Transcrever com IA</button>        <span data-el="status" class="muted"></span>
+      </div>
+      <audio data-el="preview" class="audio-preview hidden" controls></audio>
+      <label>
+        Assunto
+        <input type="text" data-el="assunto" placeholder="Ex: Feedback sobre o mês" required>
+      </label>
+      <label>
+        Data
+        <input type="date" data-el="data" required>
+      </label>
+      <label>
+        Registro do feedback
+        <textarea data-el="observacao" rows="4" placeholder="Pontos positivos, pontos a melhorar e combinados"></textarea>
+      </label>
+      <button type="submit" class="btn primary">Salvar feedback</button>
+      <p data-el="mensagem" class="feedback"></p>
+    </form>
+
+    <h2 class="mt">Histórico de feedbacks</h2>
+    <div class="table-wrap">
+      <table data-el="tabela">
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Colaborador</th>
+            <th>Assunto</th>
+            <th>Registro</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
   </section>
 
   <!-- MÁQUINAS -->

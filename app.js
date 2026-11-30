@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v56";
+const VERSAO_APP = "v57";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -252,7 +252,7 @@ async function loadSetores() {
 
 // Abas que só existem em alguns setores: Máquinas na Terraplanagem; Lavagens
 // e Fotos no setor do lavador.
-const ABAS_POR_SETOR = { maquinas: /terrapl/i, lavagens: /lavador/i, fotos: /lavador/i };
+const ABAS_POR_SETOR = { maquinas: /terrapl/i, lavagens: /lavador/i, indicadores: /lavador/i, fotos: /lavador/i };
 
 function atualizarAbasDoSetor() {
   const setor = setoresCache.find((s) => String(s.id) === String(setorSelecionadoId));
@@ -275,6 +275,7 @@ document.getElementById("setor-select").addEventListener("change", async (e) => 
   registrosConversa.find((r) => document.getElementById(`tab-${r.aba}`).classList.contains("active"))?.carregar();
   if (document.getElementById("tab-maquinas").classList.contains("active")) loadMaquinas();
   if (document.getElementById("tab-lavagens").classList.contains("active")) loadLavagens();
+  if (document.getElementById("tab-indicadores").classList.contains("active")) loadIndicadores();
   if (document.getElementById("tab-fotos").classList.contains("active")) loadFotos();
 });
 
@@ -345,6 +346,7 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     registrosConversa.find((r) => r.aba === btn.dataset.tab)?.carregar();
     if (btn.dataset.tab === "maquinas") loadMaquinas();
     if (btn.dataset.tab === "lavagens") loadLavagens();
+    if (btn.dataset.tab === "indicadores") loadIndicadores();
     if (btn.dataset.tab === "fotos") loadFotos();
   });
 });
@@ -1949,6 +1951,21 @@ function imprimirArea(idArea) {
   window.print();
 }
 
+// Registros do setor com chegada no período, do mais novo para o mais antigo.
+// O Supabase devolve no máximo 1000 linhas por vez: busca em blocos.
+async function buscarLavagens(de, ate) {
+  const linhas = [];
+  for (let inicio = 0; ; inicio += 1000) {
+    const { data, error } = await comTimeout(
+      db.from("op_lavagens").select("*").eq("setor_id", setorSelecionadoId).gte("chegada_em", de).lt("chegada_em", ate)
+        .order("chegada_em", { ascending: false }).range(inicio, inicio + 999)
+    );
+    if (error) throw new Error(error.message);
+    linhas.push(...data);
+    if (data.length < 1000) return linhas;
+  }
+}
+
 async function loadLavagens() {
   const aviso = document.getElementById("lav-aviso");
   const tbody = document.querySelector("#tbl-lavagens tbody");
@@ -1962,18 +1979,7 @@ async function loadLavagens() {
   tbody.innerHTML = '<tr><td colspan="12">Carregando…</td></tr>';
   try {
     await carregarLinksLavagem();
-    // O Supabase devolve no máximo 1000 linhas por vez: busca em blocos.
-    const linhas = [];
-    for (let inicio = 0; ; inicio += 1000) {
-      const { data, error } = await comTimeout(
-        db.from("op_lavagens").select("*").eq("setor_id", setorSelecionadoId).gte("chegada_em", de).lt("chegada_em", ate)
-          .order("chegada_em", { ascending: false }).range(inicio, inicio + 999)
-      );
-      if (error) throw new Error(error.message);
-      linhas.push(...data);
-      if (data.length < 1000) break;
-    }
-    lavagensCache = linhas;
+    lavagensCache = await buscarLavagens(de, ate);
     // Fila de agora (últimas 48 h), independente do mês escolhido.
     const { data: abertas, error: errAbertas } = await comTimeout(
       db.from("op_lavagens").select("*").eq("setor_id", setorSelecionadoId).in("status", ["fila", "lavando"])
@@ -2010,11 +2016,9 @@ function renderLavagens() {
   const lista = lavagensCache.filter((v) => !busca || v.placa.includes(busca));
   const concluidas = lista.filter((v) => v.status === "concluida");
   const media = (valores) => (valores.length ? textoMinutos(Math.round(valores.reduce((a, b) => a + b, 0) / valores.length)) : "—");
-  const contagem = (campo) => {
-    const totais = {};
-    concluidas.forEach((v) => (totais[v[campo]] = (totais[v[campo]] || 0) + 1));
-    return Object.entries(totais).sort((a, b) => b[1] - a[1]).map(([nome, n]) => `${escapeHtml(nome)}: ${n}`).join(" · ") || "—";
-  };
+  // Mesmo agrupamento de nomes da aba Indicadores, para os números baterem.
+  const contagem = (campo) =>
+    agruparPorNome(concluidas, (v) => v[campo] || "").map((g) => `${escapeHtml(g.nome)}: ${g.itens.length}`).join(" · ") || "—";
   document.getElementById("lav-resumo").innerHTML = `
     <strong>Lavagens concluídas: ${concluidas.length}</strong> (${concluidas.filter((v) => v.preferencial).length} preferenciais)
     · espera média ${media(concluidas.map((v) => minutosEntre(v.chegada_em, v.inicio_em)).filter((m) => m != null))}
@@ -2155,6 +2159,143 @@ document.getElementById("btn-fotos-buscar").addEventListener("click", loadFotos)
 document.getElementById("fotos-busca").addEventListener("keydown", (e) => {
   if (e.key === "Enter") loadFotos();
 });
+
+// ---------- indicadores do lavador ----------
+const SEM_NOME = "Não informado";
+let pedidoIndicadores = 0;
+
+function mediaDe(valores) {
+  const validos = valores.filter((v) => v != null);
+  return validos.length ? validos.reduce((a, b) => a + b, 0) / validos.length : null;
+}
+
+function textoTempoMedio(registros, de, ate) {
+  const media = mediaDe(registros.map((v) => minutosEntre(v[de], v[ate])));
+  return media == null ? "—" : textoMinutos(Math.round(media));
+}
+
+function numeroBR(n) {
+  return n.toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+}
+
+// "joão  silva" e "Joao Silva" são a mesma pessoa; vale a grafia mais recente.
+function agruparPorNome(registros, nomeDe) {
+  const grupos = new Map();
+  for (const v of registros) {
+    const nome = nomeDe(v).trim().replace(/\s+/g, " ") || SEM_NOME;
+    const chave = nome.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
+    if (!grupos.has(chave)) grupos.set(chave, { nome, itens: [] });
+    grupos.get(chave).itens.push(v);
+  }
+  return [...grupos.values()].sort((a, b) => b.itens.length - a.itens.length || a.nome.localeCompare(b.nome, "pt-BR"));
+}
+
+// Média de lavagens por pessoa (ou setor), sem contar quem não foi informado.
+function mediaPorGrupo(grupos) {
+  const informados = grupos.filter((g) => g.nome !== SEM_NOME);
+  const total = informados.reduce((soma, g) => soma + g.itens.length, 0);
+  return { quantos: informados.length, media: informados.length ? numeroBR(total / informados.length) : "—" };
+}
+
+function preencherTabelaIndicador(idTabela, grupos, colunas) {
+  const maior = Math.max(1, ...grupos.map((g) => g.itens.length));
+  document.querySelector(`#${idTabela} tbody`).innerHTML = grupos.length
+    ? grupos
+        .map(
+          (g) => `
+      <tr>
+        <td>${escapeHtml(g.nome)}</td>
+        <td><div class="ind-barra-linha"><span class="ind-trilho"><span class="ind-barra" style="width:${(g.itens.length / maior) * 100}%"></span></span><span>${g.itens.length}</span></div></td>
+        ${colunas(g).map((c) => `<td>${c}</td>`).join("")}
+      </tr>`
+        )
+        .join("")
+    : '<tr><td colspan="5">Nenhuma lavagem concluída no período.</td></tr>';
+}
+
+function renderIndicadores(registros) {
+  const concluidas = registros.filter((v) => v.status === "concluida");
+  // A espera termina no início: já vale para quem ainda está sendo lavado.
+  const iniciadas = registros.filter((v) => v.inicio_em && (v.status === "lavando" || v.status === "concluida"));
+  // "solicitante" é gravado como "Motorista · Setor"; registros antigos têm um texto só.
+  const lavadores = agruparPorNome(concluidas, (v) => v.lavador || "");
+  const motoristas = agruparPorNome(concluidas, (v) => v.solicitante.split(" · ")[0]);
+  const setores = agruparPorNome(concluidas, (v) => v.solicitante.split(" · ").slice(1).join(" · "));
+  const dias = (itens) => new Set(itens.map((v) => new Date(v.fim_em).toDateString())).size;
+
+  const cartao = (valor, rotulo, detalhe) =>
+    `<div class="resumo-card"><div class="resumo-num">${valor}</div><div class="resumo-label">${rotulo}</div>${detalhe ? `<div class="resumo-sub">${detalhe}</div>` : ""}</div>`;
+  const porGrupo = (grupos, rotulo, singular, plural) => {
+    const { quantos, media } = mediaPorGrupo(grupos);
+    return cartao(media, rotulo, `${quantos} ${quantos === 1 ? singular : plural}`);
+  };
+  const preferenciais = iniciadas.filter((v) => v.preferencial);
+  const demais = iniciadas.filter((v) => !v.preferencial);
+  const totalDias = dias(concluidas);
+
+  document.getElementById("ind-cards").innerHTML = [
+    cartao(
+      textoTempoMedio(iniciadas, "chegada_em", "inicio_em"),
+      "Espera média até iniciar",
+      `preferenciais ${textoTempoMedio(preferenciais, "chegada_em", "inicio_em")} · demais ${textoTempoMedio(demais, "chegada_em", "inicio_em")}`
+    ),
+    cartao(textoTempoMedio(concluidas, "inicio_em", "fim_em"), "Tempo médio de lavagem", ""),
+    cartao(
+      concluidas.length,
+      "Lavagens concluídas",
+      totalDias ? `${numeroBR(concluidas.length / totalDias)} por dia, em ${totalDias} ${totalDias === 1 ? "dia" : "dias"}` : ""
+    ),
+    porGrupo(lavadores, "Média de lavagens por lavador", "lavador", "lavadores"),
+    porGrupo(motoristas, "Média de lavagens por motorista", "motorista", "motoristas"),
+    porGrupo(setores, "Média de lavagens por setor", "setor", "setores"),
+  ].join("");
+
+  preencherTabelaIndicador("tbl-ind-lavador", lavadores, (g) => [
+    dias(g.itens),
+    numeroBR(g.itens.length / dias(g.itens)),
+    textoTempoMedio(g.itens, "inicio_em", "fim_em"),
+  ]);
+  const porSolicitante = (g) => [
+    `${numeroBR((g.itens.length / concluidas.length) * 100)}%`,
+    textoTempoMedio(g.itens, "chegada_em", "inicio_em"),
+    textoTempoMedio(g.itens, "inicio_em", "fim_em"),
+  ];
+  preencherTabelaIndicador("tbl-ind-motorista", motoristas, porSolicitante);
+  preencherTabelaIndicador("tbl-ind-setor", setores, porSolicitante);
+}
+
+function limparIndicadores(texto) {
+  document.getElementById("ind-cards").innerHTML = "";
+  document.querySelectorAll(".tbl-indicadores tbody").forEach((t) => (t.innerHTML = `<tr><td colspan="5">${texto}</td></tr>`));
+}
+
+async function loadIndicadores() {
+  const pedido = ++pedidoIndicadores;
+  const aviso = document.getElementById("ind-aviso");
+  const inputDe = document.getElementById("ind-de");
+  const inputAte = document.getElementById("ind-ate");
+  if (!inputDe.value) inputDe.value = `${hojeISO().slice(0, 7)}-01`;
+  if (!inputAte.value) inputAte.value = hojeISO();
+  aviso.textContent = "";
+  limparIndicadores("Carregando…");
+  const dia = (iso, soma) => {
+    const [a, m, d] = iso.split("-").map(Number);
+    return new Date(a, m - 1, d + soma).toISOString();
+  };
+  try {
+    if (inputDe.value > inputAte.value) throw new Error("A data inicial é depois da data final.");
+    const registros = await buscarLavagens(dia(inputDe.value, 0), dia(inputAte.value, 1));
+    // Só vale o pedido mais recente (o setor ou as datas podem ter mudado).
+    if (pedido === pedidoIndicadores) renderIndicadores(registros);
+  } catch (e) {
+    if (pedido !== pedidoIndicadores) return;
+    aviso.textContent = erroLavagem(e);
+    limparIndicadores("—");
+  }
+}
+
+["ind-de", "ind-ate"].forEach((id) => document.getElementById(id).addEventListener("change", loadIndicadores));
+document.getElementById("btn-ind-atualizar").addEventListener("click", loadIndicadores);
 
 // ---------- cadastros: funcionarios ----------
 document.getElementById("form-funcionario").addEventListener("submit", async (e) => {

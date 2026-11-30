@@ -14,10 +14,12 @@
   --atrasado-bg: #fde8e8;
   --nunca: #6b7280;
   --nunca-bg: #eceff1;
+  --barra: #4338c5;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --barra: #8b83f0;
     --bg: #14171c;
     --surface: #1d2229;
     --text: #e8eaed;
@@ -31,6 +33,7 @@
 }
 
 :root[data-theme="dark"] {
+  --barra: #8b83f0;
   --bg: #14171c;
   --surface: #1d2229;
   --text: #e8eaed;
@@ -43,6 +46,7 @@
 }
 
 :root[data-theme="light"] {
+  --barra: #4338c5;
   --bg: #f4f6f8;
   --surface: #ffffff;
   --text: #10141a;
@@ -354,6 +358,19 @@ th { color: var(--text-muted); font-weight: 600; font-size: 0.8rem; }
 .lav-incluir { margin: 1rem 0; }
 .lav-incluir summary { cursor: pointer; font-weight: 600; margin-bottom: 0.75rem; }
 .lav-resumo { font-size: 0.9rem; }
+/* Indicadores do lavador */
+.filtro-data { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--text-muted); }
+.resumo-sub { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.35rem; }
+.tbl-indicadores td:first-child { min-width: 130px; }
+.tbl-indicadores td { font-variant-numeric: tabular-nums; }
+.ind-barra-linha { display: flex; align-items: center; gap: 0.5rem; }
+.ind-trilho { width: 110px; height: 10px; }
+.ind-barra { display: block; height: 100%; min-width: 4px; background: var(--barra); border-radius: 0 4px 4px 0; }
+@media (max-width: 600px) {
+  .tbl-indicadores th, .tbl-indicadores td { padding: 0.5rem 0.45rem; }
+  .tbl-indicadores td:first-child { min-width: 90px; }
+  .ind-trilho { width: 36px; }
+}
 .lav-qr { text-align: center; }
 .lav-qr img { width: 180px; height: 180px; background: #fff; }
 .so-impressao { display: none; }

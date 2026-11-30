@@ -61,8 +61,12 @@ function camposVeiculo() {
       </select>
     </label>
     <label>
-      Motorista ou setor
-      <input type="text" id="vei-solicitante" maxlength="80" required>
+      Motorista
+      <input type="text" id="vei-motorista" autocomplete="name" maxlength="45" required>
+    </label>
+    <label>
+      Setor
+      <input type="text" id="vei-setor" maxlength="30" required>
     </label>
     <label>
       Veículo preferencial?
@@ -81,14 +85,18 @@ function camposVeiculo() {
 async function entrarNaFila(token) {
   const valor = (id) => document.getElementById(id).value.trim();
   const placa = normalizarPlaca(valor("vei-placa"));
-  if (!placa || !valor("vei-tipo") || !valor("vei-solicitante")) throw new Error("Preencha placa, tipo e motorista/setor.");
+  // Os dois vão juntos na coluna "solicitante" como "Motorista · Setor"; o
+  // painel separa pelo " · ", por isso esse sinal é retirado do que for digitado.
+  const motorista = valor("vei-motorista").replace(/·/g, "-");
+  const setor = valor("vei-setor").replace(/·/g, "-");
+  if (!placa || !valor("vei-tipo") || !motorista || !setor) throw new Error("Preencha placa, tipo, motorista e setor.");
   const telefone = valor("vei-telefone").replace(/\D/g, "");
   if (telefone && !/^(55)?\d{10,11}$/.test(telefone)) throw new Error("WhatsApp inválido: informe o DDD e o número.");
   const dados = {
     p_token: token,
     p_placa: placa,
     p_tipo: valor("vei-tipo"),
-    p_solicitante: valor("vei-solicitante"),
+    p_solicitante: `${motorista} · ${setor}`,
     p_preferencial: valor("vei-preferencial"),
   };
   let { data, error } = await db.rpc("op_fila_entrar", telefone ? { ...dados, p_telefone: telefone } : dados);

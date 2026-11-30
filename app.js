@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v54";
+const VERSAO_APP = "v55";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -1888,7 +1888,7 @@ async function loadLavagens() {
   const [ano, mes] = inputMes.value.split("-").map(Number);
   const de = new Date(ano, mes - 1, 1).toISOString();
   const ate = new Date(ano, mes, 1).toISOString();
-  tbody.innerHTML = '<tr><td colspan="11">Carregando…</td></tr>';
+  tbody.innerHTML = '<tr><td colspan="12">Carregando…</td></tr>';
   try {
     await carregarLinksLavagem();
     // O Supabase devolve no máximo 1000 linhas por vez: busca em blocos.
@@ -1913,7 +1913,7 @@ async function loadLavagens() {
     renderLavagens();
   } catch (e) {
     aviso.textContent = erroLavagem(e);
-    tbody.innerHTML = '<tr><td colspan="11">—</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12">—</td></tr>';
     document.getElementById("lav-fila-painel").innerHTML = "";
     document.getElementById("lav-resumo").textContent = "";
   }
@@ -1952,20 +1952,23 @@ function renderLavagens() {
 
   const tbody = document.querySelector("#tbl-lavagens tbody");
   if (!lista.length) {
-    tbody.innerHTML = '<tr><td colspan="11">Nenhum registro neste mês.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12">Nenhum registro neste mês.</td></tr>';
     return;
   }
   const minutos = (m) => (m == null ? "—" : textoMinutos(m));
   tbody.innerHTML = lista
     .map((v) => {
       const [rotulo, classe] = SITUACAO_LAVAGEM[v.status];
+      // Gravado como "Motorista · Setor"; registros antigos têm um texto só.
+      const [motorista, ...setor] = v.solicitante.split(" · ");
       return `
       <tr>
         <td>${new Date(v.chegada_em).toLocaleDateString("pt-BR")} <strong>${escapeHtml(v.placa)}</strong>${
           v.preferencial ? `<br><span class="badge prio-alta">${escapeHtml(v.preferencial)}</span>` : ""
         }</td>
         <td>${escapeHtml(v.tipo_veiculo)}</td>
-        <td>${escapeHtml(v.solicitante)}</td>
+        <td>${escapeHtml(motorista)}</td>
+        <td>${escapeHtml(setor.join(" · ") || "—")}</td>
         <td>${dataHora(v.chegada_em)}</td>
         <td>${dataHora(v.inicio_em)}</td>
         <td>${dataHora(v.fim_em)}</td>

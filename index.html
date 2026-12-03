@@ -449,12 +449,17 @@
     <h3 class="maq-subtitulo">Fila agora</h3>
     <div id="lav-fila-painel"></div>
 
-    <h3 class="maq-subtitulo">Registros do mês</h3>
+    <h3 class="maq-subtitulo">Registros</h3>
     <div class="filters">
       <input type="month" id="lav-mes-painel">
+      <label class="filtro-data">Dia <input type="date" id="lav-dia" autocomplete="off"></label>
+      <button type="button" id="btn-lav-hoje" class="btn secondary">Hoje</button>
+      <button type="button" id="btn-lav-mes-todo" class="btn secondary hidden">Mês inteiro</button>
       <input type="search" id="lav-busca" placeholder="Filtrar por placa">
       <button type="button" id="btn-lav-atualizar" class="btn secondary">Atualizar</button>
     </div>
+    <p id="lav-periodo" class="muted"></p>
+    <div id="lav-totais" class="resumo-grid lav-totais"></div>
     <p id="lav-resumo" class="lav-resumo"></p>
     <div class="table-wrap">
       <table id="tbl-lavagens">

@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v59";
+const VERSAO_APP = "v60";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -1980,6 +1980,9 @@ async function loadLavagens() {
   linksLavagem = null;
   const inputMes = document.getElementById("lav-mes-painel");
   preencherPeriodoPadrao(inputMes, hojeISO().slice(0, 7));
+  // Dia escolhido em outro mês deixa de valer quando o mês muda.
+  const inputDia = document.getElementById("lav-dia");
+  if (inputDia.value && inputDia.value.slice(0, 7) !== inputMes.value) inputDia.value = "";
   const [ano, mes] = inputMes.value.split("-").map(Number);
   const de = new Date(ano, mes - 1, 1).toISOString();
   const ate = new Date(ano, mes, 1).toISOString();
@@ -1999,7 +2002,7 @@ async function loadLavagens() {
     aviso.textContent = erroLavagem(e);
     tbody.innerHTML = '<tr><td colspan="12">—</td></tr>';
     document.getElementById("lav-fila-painel").innerHTML = "";
-    document.getElementById("lav-resumo").textContent = "";
+    ["lav-periodo", "lav-totais", "lav-resumo"].forEach((id) => (document.getElementById(id).textContent = ""));
   }
 }
 
@@ -2020,21 +2023,42 @@ function renderFilaPainel(abertas) {
 
 function renderLavagens() {
   const busca = placaBuscada("lav-busca");
-  const lista = lavagensCache.filter((v) => !busca || v.placa.includes(busca));
+  const dia = document.getElementById("lav-dia").value; // vazio = mês inteiro
+  const lista = lavagensCache.filter(
+    // "sv-SE" escreve a data local como AAAA-MM-DD, o formato do campo de data.
+    (v) => (!dia || new Date(v.chegada_em).toLocaleDateString("sv-SE") === dia) && (!busca || v.placa.includes(busca))
+  );
+  document.getElementById("btn-lav-mes-todo").classList.toggle("hidden", !dia);
   const concluidas = lista.filter((v) => v.status === "concluida");
   const media = (valores) => (valores.length ? textoMinutos(Math.round(valores.reduce((a, b) => a + b, 0) / valores.length)) : "—");
   // Mesmo agrupamento de nomes da aba Indicadores, para os números baterem.
   const contagem = (campo) =>
     agruparPorNome(concluidas, (v) => v[campo] || "").map((g) => `${escapeHtml(g.nome)}: ${g.itens.length}`).join(" · ") || "—";
+  const [ano, mes] = document.getElementById("lav-mes-painel").value.split("-").map(Number);
+  const periodo = dia ? dia.split("-").reverse().join("/") : new Date(ano, mes - 1, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  document.getElementById("lav-periodo").textContent = `Totais de ${periodo}${busca ? ` · placa com "${busca}"` : ""} (pela data de chegada)`;
+  const quantos = (status) => lista.filter((v) => v.status === status).length;
+  const removidos = quantos("cancelada");
+  const totais = [
+    [lista.length - removidos, "Veículos"],
+    [concluidas.length, "Concluídas"],
+    [quantos("lavando"), "Em lavagem"],
+    [quantos("fila"), "Na fila"],
+    ...(removidos ? [[removidos, "Removidos"]] : []),
+  ];
+  document.getElementById("lav-totais").innerHTML = totais
+    .map(([n, rotulo]) => `<div class="resumo-card"><div class="resumo-num">${n}</div><div class="resumo-label">${rotulo}</div></div>`)
+    .join("");
+  const tempoTotal = concluidas.reduce((soma, v) => soma + (minutosEntre(v.inicio_em, v.fim_em) || 0), 0);
   document.getElementById("lav-resumo").innerHTML = `
-    <strong>Lavagens concluídas: ${concluidas.length}</strong> (${concluidas.filter((v) => v.preferencial).length} preferenciais)
+    <strong>Tempo total de lavagem: ${textoMinutos(tempoTotal)}</strong> · preferenciais concluídos: ${concluidas.filter((v) => v.preferencial).length}
     · espera média ${media(concluidas.map((v) => minutosEntre(v.chegada_em, v.inicio_em)).filter((m) => m != null))}
     · lavagem média ${media(concluidas.map((v) => minutosEntre(v.inicio_em, v.fim_em)).filter((m) => m != null))}
     <br><span class="muted">Por tipo: ${contagem("tipo_veiculo")}<br>Por lavador: ${contagem("lavador")}</span>`;
 
   const tbody = document.querySelector("#tbl-lavagens tbody");
   if (!lista.length) {
-    tbody.innerHTML = '<tr><td colspan="12">Nenhum registro neste mês.</td></tr>';
+    tbody.innerHTML = `<tr><td colspan="12">Nenhum registro ${dia ? "neste dia" : "neste mês"}.</td></tr>`;
     return;
   }
   const minutos = (m) => (m == null ? "—" : textoMinutos(m));
@@ -2162,6 +2186,22 @@ document.getElementById("btn-lav-imprimir-qr-lavador").addEventListener("click",
 document.getElementById("lav-mes-painel").addEventListener("change", loadLavagens);
 document.getElementById("btn-lav-atualizar").addEventListener("click", loadLavagens);
 document.getElementById("lav-busca").addEventListener("input", renderLavagens);
+document.getElementById("lav-dia").addEventListener("change", (e) => {
+  const inputMes = document.getElementById("lav-mes-painel");
+  const mes = e.target.value.slice(0, 7);
+  if (!mes || mes === inputMes.value) return renderLavagens();
+  inputMes.value = mes; // dia de outro mês: busca os registros dele
+  loadLavagens();
+});
+document.getElementById("btn-lav-hoje").addEventListener("click", () => {
+  document.getElementById("lav-dia").value = hojeISO();
+  document.getElementById("lav-mes-painel").value = hojeISO().slice(0, 7);
+  loadLavagens();
+});
+document.getElementById("btn-lav-mes-todo").addEventListener("click", () => {
+  document.getElementById("lav-dia").value = "";
+  renderLavagens();
+});
 document.getElementById("btn-fotos-buscar").addEventListener("click", loadFotos);
 document.getElementById("fotos-busca").addEventListener("keydown", (e) => {
   if (e.key === "Enter") loadFotos();

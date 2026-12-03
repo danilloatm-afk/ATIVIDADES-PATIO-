@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v58";
+const VERSAO_APP = "v59";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -176,6 +176,13 @@ document.getElementById("btn-theme-toggle").addEventListener("click", () => {
 });
 
 // ---------- helpers ----------
+// Preenche o período padrão de um filtro e o mantém em dia: com o app aberto
+// de um dia (ou mês) para o outro, o campo avança sozinho. Uma data escolhida
+// pela pessoa é respeitada.
+function preencherPeriodoPadrao(input, valor) {
+  if (!input.value || input.value === input.dataset.padrao) input.value = input.dataset.padrao = valor;
+}
+
 function comTimeout(promise, ms = 6000) {
   return Promise.race([
     promise,
@@ -1738,7 +1745,7 @@ function fmtHoras(n) {
 async function loadHorimetros() {
   const tbody = document.querySelector("#tbl-horimetro tbody");
   const inputMes = document.getElementById("hor-mes-painel");
-  if (!inputMes.value) inputMes.value = hojeISO().slice(0, 7);
+  preencherPeriodoPadrao(inputMes, hojeISO().slice(0, 7));
   const mes = inputMes.value + "-01";
   const anterior = mesAnteriorISO(mes);
   const ativas = maquinasCache.filter((m) => m.ativo);
@@ -1972,7 +1979,7 @@ async function loadLavagens() {
   aviso.textContent = "";
   linksLavagem = null;
   const inputMes = document.getElementById("lav-mes-painel");
-  if (!inputMes.value) inputMes.value = hojeISO().slice(0, 7);
+  preencherPeriodoPadrao(inputMes, hojeISO().slice(0, 7));
   const [ano, mes] = inputMes.value.split("-").map(Number);
   const de = new Date(ano, mes - 1, 1).toISOString();
   const ate = new Date(ano, mes, 1).toISOString();
@@ -2329,8 +2336,8 @@ async function loadIndicadores() {
   const aviso = document.getElementById("ind-aviso");
   const inputDe = document.getElementById("ind-de");
   const inputAte = document.getElementById("ind-ate");
-  if (!inputDe.value) inputDe.value = `${hojeISO().slice(0, 7)}-01`;
-  if (!inputAte.value) inputAte.value = hojeISO();
+  preencherPeriodoPadrao(inputDe, `${hojeISO().slice(0, 7)}-01`);
+  preencherPeriodoPadrao(inputAte, hojeISO());
   aviso.textContent = "";
   limparIndicadores("Carregando…");
   loadGraficoMeses(pedido, inputAte.value); // em paralelo com o resto da aba

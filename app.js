@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v60";
+const VERSAO_APP = "v61";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -864,8 +864,27 @@ function mimeTypeSuportadoGravacao() {
 const BITRATE_GRAVACAO = 24000;
 const LIMITE_BYTES_AUDIO = 24 * 1024 * 1024;
 
+// O nome do arquivo pode enganar (ex.: gravador de celular que gera um MP3
+// terminado em ".mp4") e a IA recusa. O formato certo está nos primeiros bytes.
+async function tipoRealDoAudio(arquivo) {
+  const b = new Uint8Array(await arquivo.slice(0, 12).arrayBuffer());
+  const texto = (inicio, n) => String.fromCharCode(...b.slice(inicio, inicio + n));
+  if (texto(4, 4) === "ftyp") return "audio/mp4"; // mp4 e m4a
+  if (texto(0, 3) === "ID3") return "audio/mpeg";
+  if (b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return "audio/aac";
+  if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return "audio/mpeg";
+  if (texto(0, 4) === "RIFF" && texto(8, 4) === "WAVE") return "audio/wav";
+  if (texto(0, 4) === "OggS") return "audio/ogg";
+  if (texto(0, 4) === "fLaC") return "audio/flac";
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "audio/webm";
+  return ""; // desconhecido: fica o tipo informado pelo navegador
+}
+
 function extensaoPara(mimeType) {
   if (mimeType.includes("mpeg") || mimeType.includes("mp3")) return "mp3";
+  if (mimeType.includes("wav")) return "wav";
+  if (mimeType.includes("flac")) return "flac";
+  if (mimeType.includes("m4a")) return "m4a";
   if (mimeType.includes("mp4")) return "mp4";
   if (mimeType.includes("ogg")) return "ogg";
   if (mimeType.includes("aac")) return "aac";
@@ -1335,10 +1354,18 @@ el("arquivo").addEventListener("click", () => {
   el("input-arquivo").click();
 });
 
-el("input-arquivo").addEventListener("change", (e) => {
-  const arquivo = e.target.files[0];
+el("input-arquivo").addEventListener("change", async (e) => {
+  const escolhido = e.target.files[0];
   e.target.value = "";
-  if (!arquivo) return;
+  if (!escolhido) return;
+  let tipoReal;
+  try {
+    tipoReal = await tipoRealDoAudio(escolhido);
+  } catch {
+    el("status").textContent = "Não consegui ler o arquivo. Se ele está só na nuvem (OneDrive), abra-o uma vez para baixar e tente de novo.";
+    return;
+  }
+  const arquivo = tipoReal ? new Blob([escolhido], { type: tipoReal }) : escolhido;
   audioBlobAlinhamento = arquivo;
   mimeTypeGravacaoAtual = arquivo.type || "audio/webm";
   audioPathAlinhamento = null;

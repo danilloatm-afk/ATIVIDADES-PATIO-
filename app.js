@@ -10,7 +10,7 @@ if ("serviceWorker" in navigator) {
 
 // Versão do código que está rodando AGORA nesta tela. Precisa ser igual ao
 // CACHE_VERSION do sw.js a cada publicação (os dois são atualizados juntos).
-const VERSAO_APP = "v61";
+const VERSAO_APP = "v62";
 document.getElementById("versao-app").textContent = VERSAO_APP;
 
 // Auto-atualização: o celular costuma ficar com o app aberto/em segundo plano
@@ -276,6 +276,7 @@ document.getElementById("setor-select").addEventListener("change", async (e) => 
   setorSelecionadoId = e.target.value;
   localStorage.setItem(LS_SETOR_SELECIONADO, setorSelecionadoId);
   atualizarAbasDoSetor();
+  limparRelatorioLavagens();
   await refreshCadastros();
   loadPainel();
   if (document.getElementById("tab-atividades").classList.contains("active")) loadAtividades();
@@ -1896,6 +1897,7 @@ document.getElementById("form-maquina").addEventListener("submit", async (e) => 
 
 // ---------- lavagens (só setor do lavador) ----------
 let lavagensCache = [];
+let soEmAbertoLavagens = false; // botão "Só em aberto" da tabela de registros
 let linksLavagem = null;
 
 const SITUACAO_LAVAGEM = {
@@ -1987,13 +1989,12 @@ function imprimirArea(idArea) {
 
 // Registros do setor com chegada no período, do mais novo para o mais antigo.
 // O Supabase devolve no máximo 1000 linhas por vez: busca em blocos.
-async function buscarLavagens(de, ate) {
+async function buscarLavagens(de, ate, colunas = "*", status = null) {
   const linhas = [];
   for (let inicio = 0; ; inicio += 1000) {
-    const { data, error } = await comTimeout(
-      db.from("op_lavagens").select("*").eq("setor_id", setorSelecionadoId).gte("chegada_em", de).lt("chegada_em", ate)
-        .order("chegada_em", { ascending: false }).range(inicio, inicio + 999)
-    );
+    let consulta = db.from("op_lavagens").select(colunas).eq("setor_id", setorSelecionadoId).gte("chegada_em", de).lt("chegada_em", ate);
+    if (status) consulta = consulta.eq("status", status);
+    const { data, error } = await comTimeout(consulta.order("chegada_em", { ascending: false }).range(inicio, inicio + 999));
     if (error) throw new Error(error.message);
     linhas.push(...data);
     if (data.length < 1000) return linhas;
@@ -2057,6 +2058,15 @@ function renderLavagens() {
   );
   document.getElementById("btn-lav-mes-todo").classList.toggle("hidden", !dia);
   const concluidas = lista.filter((v) => v.status === "concluida");
+  // Em aberto = na fila ou em lavagem. O filtro vale só para a tabela: os
+  // totais acima continuam mostrando o dia/mês inteiro.
+  const abertos = lista.filter((v) => v.status === "fila" || v.status === "lavando");
+  const botaoAberto = document.getElementById("btn-lav-aberto");
+  botaoAberto.textContent = `Só em aberto (${abertos.length})`;
+  botaoAberto.setAttribute("aria-pressed", String(soEmAbertoLavagens));
+  botaoAberto.classList.toggle("primary", soEmAbertoLavagens);
+  botaoAberto.classList.toggle("secondary", !soEmAbertoLavagens);
+  const exibidos = soEmAbertoLavagens ? abertos : lista;
   const media = (valores) => (valores.length ? textoMinutos(Math.round(valores.reduce((a, b) => a + b, 0) / valores.length)) : "—");
   // Mesmo agrupamento de nomes da aba Indicadores, para os números baterem.
   const contagem = (campo) =>
@@ -2084,12 +2094,12 @@ function renderLavagens() {
     <br><span class="muted">Por tipo: ${contagem("tipo_veiculo")}<br>Por lavador: ${contagem("lavador")}</span>`;
 
   const tbody = document.querySelector("#tbl-lavagens tbody");
-  if (!lista.length) {
-    tbody.innerHTML = `<tr><td colspan="12">Nenhum registro ${dia ? "neste dia" : "neste mês"}.</td></tr>`;
+  if (!exibidos.length) {
+    tbody.innerHTML = `<tr><td colspan="12">${soEmAbertoLavagens ? "Nenhum veículo em aberto" : "Nenhum registro"} ${dia ? "neste dia" : "neste mês"}.</td></tr>`;
     return;
   }
   const minutos = (m) => (m == null ? "—" : textoMinutos(m));
-  tbody.innerHTML = lista
+  tbody.innerHTML = exibidos
     .map((v) => {
       const [rotulo, classe] = SITUACAO_LAVAGEM[v.status];
       // Gravado como "Motorista · Setor"; registros antigos têm um texto só.
@@ -2225,6 +2235,10 @@ document.getElementById("btn-lav-hoje").addEventListener("click", () => {
   document.getElementById("lav-mes-painel").value = hojeISO().slice(0, 7);
   loadLavagens();
 });
+document.getElementById("btn-lav-aberto").addEventListener("click", () => {
+  soEmAbertoLavagens = !soEmAbertoLavagens;
+  renderLavagens();
+});
 document.getElementById("btn-lav-mes-todo").addEventListener("click", () => {
   document.getElementById("lav-dia").value = "";
   renderLavagens();
@@ -2233,6 +2247,188 @@ document.getElementById("btn-fotos-buscar").addEventListener("click", loadFotos)
 document.getElementById("fotos-busca").addEventListener("keydown", (e) => {
   if (e.key === "Enter") loadFotos();
 });
+
+// ---------- relatório de lavagens (por motorista, veículo, setor...) ----------
+const motoristaDe = (v) => v.solicitante.split(" · ")[0];
+const setorDe = (v) => v.solicitante.split(" · ").slice(1).join(" · ");
+const dataBR = (iso) => new Date(iso).toLocaleDateString("pt-BR");
+const textoDuracao = (m) => (m == null ? "—" : textoMinutos(m));
+
+// Cada agrupamento: [nome mostrado, valor usado para agrupar].
+const AGRUPAMENTOS_RELATORIO = {
+  motorista: ["Motorista", motoristaDe],
+  placa: ["Veículo (placa)", (v) => v.placa],
+  setor: ["Setor", setorDe],
+  lavador: ["Lavador", (v) => v.lavador || ""],
+  tipo: ["Tipo de veículo", (v) => v.tipo_veiculo],
+  dia: ["Dia", (v) => dataBR(v.chegada_em)],
+};
+
+// Hora simples quando é no mesmo dia da chegada; senão data e hora.
+function horaRelatorio(iso, chegada) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return d.toDateString() === new Date(chegada).toDateString() ? d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : dataHora(iso);
+}
+
+// Colunas do detalhe: [grupo ao qual corresponde (some quando agrupa por ela), título, valor].
+const COLUNAS_RELATORIO = [
+  ["dia", "Data", (v) => dataBR(v.chegada_em)],
+  ["placa", "Placa", (v) => v.placa + (v.preferencial ? ` (${v.preferencial})` : "")],
+  ["tipo", "Tipo", (v) => v.tipo_veiculo],
+  ["motorista", "Motorista", motoristaDe],
+  ["setor", "Setor", (v) => setorDe(v) || "—"],
+  ["lavador", "Lavador", (v) => v.lavador || "—"],
+  [null, "Chegada", (v) => horaRelatorio(v.chegada_em, v.chegada_em)],
+  [null, "Início", (v) => horaRelatorio(v.inicio_em, v.chegada_em)],
+  [null, "Término", (v) => horaRelatorio(v.fim_em, v.chegada_em)],
+  [null, "Espera", (v) => textoDuracao(minutosEntre(v.chegada_em, v.inicio_em))],
+  [null, "Lavagem", (v) => textoDuracao(minutosEntre(v.inicio_em, v.fim_em))],
+];
+
+const COLUNAS_BUSCA_RELATORIO = "placa,tipo_veiculo,solicitante,preferencial,chegada_em,inicio_em,fim_em,lavador";
+let relatorioAtual = null; // o que foi gerado, para imprimir ou baixar
+
+function limitesDoDia(iso, soma = 0) {
+  const [a, m, d] = iso.split("-").map(Number);
+  return new Date(a, m - 1, d + soma).toISOString();
+}
+
+function estatisticaDoGrupo(itens) {
+  const total = itens.reduce((soma, v) => soma + (minutosEntre(v.inicio_em, v.fim_em) || 0), 0);
+  return {
+    espera: textoTempoMedio(itens, "chegada_em", "inicio_em"),
+    lavagem: textoTempoMedio(itens, "inicio_em", "fim_em"),
+    total: textoMinutos(total),
+  };
+}
+
+function htmlRelatorioLavagens(r) {
+  const plural = (n, s, p) => `${n} ${n === 1 ? s : p}`;
+  const geral = estatisticaDoGrupo(r.registros);
+  const cabecalho = `
+    <h2>Relatório de lavagens por ${escapeHtml(r.rotulo.toLowerCase())}</h2>
+    <p class="muted">${escapeHtml(r.setor)} · período de ${r.de.split("-").reverse().join("/")} a ${r.ate.split("-").reverse().join("/")}
+      · só lavagens concluídas, pela data de chegada · gerado em ${new Date().toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</p>`;
+  if (!r.registros.length) return `${cabecalho}<p>Nenhuma lavagem concluída no período.</p>`;
+  const resumo = `
+    <p><strong>${plural(r.registros.length, "lavagem", "lavagens")}</strong> em ${plural(r.grupos.length, "grupo", "grupos")}
+      · espera média ${geral.espera} · lavagem média ${geral.lavagem} · tempo total de lavagem ${geral.total}</p>
+    <div class="table-wrap"><table class="rel-resumo">
+      <thead><tr><th>${escapeHtml(r.rotulo)}</th><th>Lavagens</th><th>% do total</th><th>Espera média</th><th>Lavagem média</th><th>Tempo total</th></tr></thead>
+      <tbody>${r.grupos
+        .map((g) => {
+          const e = estatisticaDoGrupo(g.itens);
+          return `<tr><td>${escapeHtml(g.nome)}</td><td>${g.itens.length}</td><td>${numeroBR((g.itens.length / r.registros.length) * 100)}%</td><td>${e.espera}</td><td>${e.lavagem}</td><td>${e.total}</td></tr>`;
+        })
+        .join("")}</tbody>
+    </table></div>`;
+  const colunas = COLUNAS_RELATORIO.filter(([chave]) => chave !== r.agrupar);
+  const detalhes = r.grupos
+    .map((g) => {
+      const e = estatisticaDoGrupo(g.itens);
+      return `
+    <section class="rel-grupo">
+      <h3>${escapeHtml(g.nome)} <span class="muted">· ${plural(g.itens.length, "lavagem", "lavagens")} · espera média ${e.espera} · lavagem média ${e.lavagem}</span></h3>
+      <div class="table-wrap"><table class="rel-detalhe">
+        <thead><tr>${colunas.map(([, titulo]) => `<th>${titulo}</th>`).join("")}</tr></thead>
+        <tbody>${g.itens.map((v) => `<tr>${colunas.map(([, , valor]) => `<td>${escapeHtml(valor(v))}</td>`).join("")}</tr>`).join("")}</tbody>
+      </table></div>
+    </section>`;
+    })
+    .join("");
+  return cabecalho + resumo + detalhes;
+}
+
+async function gerarRelatorioLavagens() {
+  const aviso = document.getElementById("rel-aviso");
+  const area = document.getElementById("lav-relatorio-area");
+  const de = document.getElementById("rel-de").value;
+  const ate = document.getElementById("rel-ate").value;
+  const agrupar = document.getElementById("rel-agrupar").value;
+  aviso.textContent = "";
+  if (!de || !ate) return (aviso.textContent = "Escolha as datas do período.");
+  if (de > ate) return (aviso.textContent = "A data inicial é depois da data final.");
+  const botao = document.getElementById("btn-rel-gerar");
+  botao.disabled = true;
+  relatorioAtual = null;
+  document.getElementById("rel-acoes").classList.add("hidden");
+  area.innerHTML = '<p class="muted">Gerando o relatório…</p>';
+  try {
+    const registros = await buscarLavagens(limitesDoDia(de), limitesDoDia(ate, 1), COLUNAS_BUSCA_RELATORIO, "concluida");
+    const [rotulo, chave] = AGRUPAMENTOS_RELATORIO[agrupar];
+    const grupos = agruparPorNome(registros, chave);
+    // Dentro de cada grupo, em ordem de chegada; os dias em ordem de calendário.
+    grupos.forEach((g) => g.itens.sort((a, b) => (a.chegada_em < b.chegada_em ? -1 : 1)));
+    if (agrupar === "dia") grupos.sort((a, b) => (a.itens[0].chegada_em < b.itens[0].chegada_em ? -1 : 1));
+    const setor = setoresCache.find((s) => String(s.id) === String(setorSelecionadoId))?.nome || "";
+    relatorioAtual = { agrupar, rotulo, de, ate, setor, registros, grupos };
+    area.innerHTML = htmlRelatorioLavagens(relatorioAtual);
+    document.getElementById("rel-acoes").classList.toggle("hidden", !registros.length);
+  } catch (e) {
+    area.innerHTML = "";
+    aviso.textContent = erroLavagem(e);
+  } finally {
+    botao.disabled = false;
+  }
+}
+
+// Planilha para Excel: ponto e vírgula, acentos preservados (BOM). Nomes
+// vêm de formulário público: texto que começa com = + - @ ganha um apóstrofo
+// para o Excel não tratar como fórmula.
+function baixarPlanilhaRelatorio() {
+  const r = relatorioAtual;
+  if (!r) return;
+  const celula = (valor) => {
+    let texto = String(valor ?? "");
+    if (/^[=+\-@\t\r]/.test(texto)) texto = "'" + texto;
+    return `"${texto.replace(/"/g, '""')}"`;
+  };
+  const completo = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "");
+  const cabecalho = [`Grupo (${r.rotulo})`, "Data", "Placa", "Tipo", "Preferencial", "Motorista", "Setor", "Lavador", "Chegada", "Início", "Término", "Espera (min)", "Lavagem (min)"];
+  const linhas = r.grupos.flatMap((g) =>
+    g.itens.map((v) => [
+      g.nome, dataBR(v.chegada_em), v.placa, v.tipo_veiculo, v.preferencial || "", motoristaDe(v), setorDe(v), v.lavador || "",
+      completo(v.chegada_em), completo(v.inicio_em), completo(v.fim_em),
+      minutosEntre(v.chegada_em, v.inicio_em) ?? "", minutosEntre(v.inicio_em, v.fim_em) ?? "",
+    ])
+  );
+  const csv = "﻿" + [cabecalho, ...linhas].map((l) => l.map(celula).join(";")).join("\r\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  link.download = `lavagens-por-${r.agrupar}-${r.de}-a-${r.ate}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function limparRelatorioLavagens() {
+  relatorioAtual = null;
+  document.getElementById("lav-relatorio-area").innerHTML = "";
+  document.getElementById("rel-acoes").classList.add("hidden");
+  document.getElementById("rel-aviso").textContent = "";
+}
+
+document.getElementById("btn-lav-relatorio").addEventListener("click", (e) => {
+  const cartao = document.getElementById("lav-relatorio-card");
+  const abrir = cartao.classList.contains("hidden");
+  cartao.classList.toggle("hidden", !abrir);
+  e.currentTarget.setAttribute("aria-expanded", String(abrir));
+  if (!abrir) return;
+  // Começa pelo que está na tela: o dia escolhido ou o mês inteiro.
+  const dia = document.getElementById("lav-dia").value;
+  const [ano, mes] = document.getElementById("lav-mes-painel").value.split("-").map(Number);
+  const pad = (n) => String(n).padStart(2, "0");
+  document.getElementById("rel-de").value = dia || `${ano}-${pad(mes)}-01`;
+  document.getElementById("rel-ate").value = dia || `${ano}-${pad(mes)}-${pad(new Date(ano, mes, 0).getDate())}`;
+  cartao.scrollIntoView({ block: "nearest" });
+});
+document.getElementById("btn-rel-gerar").addEventListener("click", gerarRelatorioLavagens);
+document.getElementById("btn-rel-imprimir").addEventListener("click", () => {
+  if (relatorioAtual) imprimirArea("lav-relatorio-area");
+});
+document.getElementById("btn-rel-csv").addEventListener("click", baixarPlanilhaRelatorio);
 
 // ---------- indicadores do lavador ----------
 const SEM_NOME = "Não informado";

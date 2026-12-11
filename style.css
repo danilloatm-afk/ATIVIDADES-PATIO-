@@ -358,6 +358,14 @@ th { color: var(--text-muted); font-weight: 600; font-size: 0.8rem; }
 .lav-incluir { margin: 1rem 0; }
 .lav-incluir summary { cursor: pointer; font-weight: 600; margin-bottom: 0.75rem; }
 .lav-resumo { font-size: 0.9rem; }
+.rel-card { max-width: none; }
+.rel-card .filters { align-items: flex-end; margin-bottom: 0; }
+.rel-card .feedback { margin: 0; }
+.rel-grupo { margin-top: 1.25rem; }
+.rel-grupo h3 { margin-bottom: 0.4rem; }
+#lav-relatorio-area h2 { margin: 0 0 0.25rem; }
+.rel-detalhe td:first-child { min-width: 0; white-space: nowrap; }
+.rel-resumo td:first-child { min-width: 140px; }
 .lav-totais { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0.6rem; margin-top: 0.5rem; }
 .lav-totais .resumo-card { padding: 0.6rem; }
 .lav-totais .resumo-num { font-size: 1.5rem; }
@@ -408,6 +416,13 @@ th { color: var(--text-muted); font-weight: 600; font-size: 0.8rem; }
   body.imprimir-area .form-card { display: block !important; margin: 0; padding: 0; max-width: none; }
   body.imprimir-area .so-impressao { display: block; font-size: 1.6rem; margin: 1.5rem 0; }
   body.imprimir-area .lav-qr img { width: 12cm; height: 12cm; }
+  /* Relatório de lavagens: linhas finas e tabelas sem rolagem no papel */
+  body.imprimir-area .table-wrap { overflow: visible; }
+  body.imprimir-area .rel-resumo, body.imprimir-area .rel-detalhe { font-size: 0.72rem; }
+  body.imprimir-area .rel-resumo th, body.imprimir-area .rel-resumo td,
+  body.imprimir-area .rel-detalhe th, body.imprimir-area .rel-detalhe td { border-bottom: 1px solid #bbb !important; padding: 0.2rem 0.35rem; white-space: normal; }
+  body.imprimir-area .rel-grupo { break-inside: avoid-page; }
+  body.imprimir-area #lav-relatorio-area h3 { font-size: 0.9rem; }
 }
 
 .cadastro-grid {

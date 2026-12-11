@@ -455,9 +455,36 @@
       <label class="filtro-data">Dia <input type="date" id="lav-dia" autocomplete="off"></label>
       <button type="button" id="btn-lav-hoje" class="btn secondary">Hoje</button>
       <button type="button" id="btn-lav-mes-todo" class="btn secondary hidden">Mês inteiro</button>
+      <button type="button" id="btn-lav-aberto" class="btn secondary" aria-pressed="false">Só em aberto</button>
+      <button type="button" id="btn-lav-relatorio" class="btn secondary" aria-expanded="false">📄 Relatório</button>
       <input type="search" id="lav-busca" placeholder="Filtrar por placa">
       <button type="button" id="btn-lav-atualizar" class="btn secondary">Atualizar</button>
     </div>
+    <div id="lav-relatorio-card" class="form-card rel-card hidden">
+      <h3>Relatório de lavagens</h3>
+      <div class="filters">
+        <label class="filtro-data">Agrupar por
+          <select id="rel-agrupar">
+            <option value="motorista">Motorista</option>
+            <option value="placa">Veículo (placa)</option>
+            <option value="setor">Setor</option>
+            <option value="lavador">Lavador</option>
+            <option value="tipo">Tipo de veículo</option>
+            <option value="dia">Dia</option>
+          </select>
+        </label>
+        <label class="filtro-data">De <input type="date" id="rel-de" autocomplete="off"></label>
+        <label class="filtro-data">Até <input type="date" id="rel-ate" autocomplete="off"></label>
+        <button type="button" id="btn-rel-gerar" class="btn primary">Gerar relatório</button>
+      </div>
+      <p id="rel-aviso" class="feedback error"></p>
+      <div id="rel-acoes" class="filters hidden">
+        <button type="button" id="btn-rel-imprimir" class="btn secondary">Imprimir / PDF</button>
+        <button type="button" id="btn-rel-csv" class="btn secondary">Baixar planilha (CSV)</button>
+      </div>
+      <div id="lav-relatorio-area"></div>
+    </div>
+
     <p id="lav-periodo" class="muted"></p>
     <div id="lav-totais" class="resumo-grid lav-totais"></div>
     <p id="lav-resumo" class="lav-resumo"></p>
